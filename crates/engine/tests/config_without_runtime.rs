@@ -38,5 +38,6 @@ fn a_broken_release_file_reports_a_diagnostic_without_the_plugin_runtime() {
   let yaml = "plugins:\n  - name: tp\n    url: file://tp.wasm\nstages:\n  b:\n    - run: other.go\n";
   let diagnostic = parse_config(yaml, "release.yml").expect_err("the step names an undeclared plugin");
   assert_eq!(diagnostic.message(), "No plugin is declared with the alias 'other'.");
-  assert!(diagnostic.span().is_some());
+  let span = diagnostic.span().expect("the diagnostic points into the file");
+  assert_eq!(&yaml[span.offset()..span.offset() + span.len()], "other.go");
 }

@@ -45,8 +45,12 @@ fn slim_dependency_names() -> BTreeSet<String> {
 fn without_the_runtime_feature_the_engine_links_no_plugin_runtime() {
   let names = slim_dependency_names();
   assert!(
-    names.contains("moonlit-engine") && names.contains("saphyr-parser"),
-    "cargo tree did not list the engine and its YAML parser: {names:?}"
+    names.contains("moonlit-engine"),
+    "cargo tree did not list the engine: {names:?}"
+  );
+  assert!(
+    names.contains("saphyr-parser"),
+    "cargo tree did not list the YAML parser: {names:?}"
   );
   let linked: Vec<&str> = RUNTIME_ONLY.into_iter().filter(|name| names.contains(*name)).collect();
   assert!(
