@@ -12,7 +12,9 @@ const RUNTIME_ONLY: [&str; 8] = [
   "dirs",
 ];
 
-fn slim_dependency_names() -> BTreeSet<String> {
+const DIRECT: [&str; 4] = ["indexmap", "miette", "saphyr-parser", "thiserror"];
+
+fn slim_dependency_names(extra: &[&str]) -> BTreeSet<String> {
   let output = Command::new(env!("CARGO"))
     .current_dir(env!("CARGO_MANIFEST_DIR"))
     .args([
@@ -28,6 +30,7 @@ fn slim_dependency_names() -> BTreeSet<String> {
       "--format",
       "{p}",
     ])
+    .args(extra)
     .output()
     .expect("cargo runs");
   assert!(
@@ -45,7 +48,7 @@ fn slim_dependency_names() -> BTreeSet<String> {
 
 #[test]
 fn without_the_runtime_feature_the_engine_links_no_plugin_runtime() {
-  let names = slim_dependency_names();
+  let names = slim_dependency_names(&[]);
   assert!(
     names.contains("moonlit-engine"),
     "cargo tree did not list the engine: {names:?}"
@@ -58,5 +61,19 @@ fn without_the_runtime_feature_the_engine_links_no_plugin_runtime() {
   assert!(
     linked.is_empty(),
     "moonlit-engine --no-default-features still depends on {linked:?}"
+  );
+}
+
+#[test]
+fn without_the_runtime_feature_the_engine_depends_only_on_the_config_crates() {
+  let mut direct = slim_dependency_names(&["--depth", "1"]);
+  assert!(
+    direct.remove("moonlit-engine"),
+    "cargo tree did not list the engine: {direct:?}"
+  );
+  let expected: BTreeSet<String> = DIRECT.into_iter().map(str::to_owned).collect();
+  assert_eq!(
+    direct, expected,
+    "moonlit-engine --no-default-features has other direct dependencies than the config parser's"
   );
 }

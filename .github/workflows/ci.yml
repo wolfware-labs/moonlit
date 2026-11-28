@@ -39,9 +39,12 @@ jobs:
         run: cargo test --all --no-fail-fast
       # Config-only consumers build the engine without its plugin runtime.
       # tests/slim_dependencies.rs runs `cargo tree -p moonlit-engine
-      # --no-default-features -e normal` and fails if a runtime crate shows up.
+      # --no-default-features -e normal` and fails if a runtime crate or another
+      # direct dependency shows up. The --lib lint comes first: --all-targets
+      # adds dev-dependency features (indexmap gains serde) a consumer lacks.
       - name: engine without the runtime feature
         run: |
+          cargo clippy -p moonlit-engine --no-default-features --lib -- -D warnings
           cargo clippy -p moonlit-engine --no-default-features --all-targets -- -D warnings
           cargo test -p moonlit-engine --no-default-features --no-fail-fast
       # The docker job packages this rather than building its own. Copy, not
