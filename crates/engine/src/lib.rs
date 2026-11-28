@@ -2,7 +2,9 @@
 pub mod cache;
 #[cfg(feature = "runtime")]
 pub mod engine;
+#[cfg(feature = "runtime")]
 pub mod logging;
+#[cfg(feature = "runtime")]
 pub mod paths;
 pub mod pipeline;
 #[cfg(feature = "runtime")]
@@ -11,5 +13,7 @@ pub mod plugin;
 mod redirect;
 #[cfg(feature = "runtime")]
 pub mod registry;
+#[cfg(feature = "runtime")]
 pub mod sanitize;
+#[cfg(feature = "runtime")]
 pub mod scheme;

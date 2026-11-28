@@ -1,13 +1,15 @@
 use std::collections::BTreeSet;
 use std::process::Command;
 
-const RUNTIME_ONLY: [&str; 6] = [
+const RUNTIME_ONLY: [&str; 8] = [
   "wasmtime",
   "wasmtime-wasi",
   "wasmtime-wasi-http",
   "rhai",
   "oci-client",
   "serde_yaml_ng",
+  "serde",
+  "dirs",
 ];
 
 fn slim_dependency_names() -> BTreeSet<String> {

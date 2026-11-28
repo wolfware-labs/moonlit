@@ -15,6 +15,8 @@ description = "Moonlit engine: WASM component host, pipeline executor, and confi
 default = ["runtime"]
 # Everything past parsing a release file: plugin host, resolvers, cache, registry client and runner.
 runtime = [
+  "dep:serde",
+  "dep:dirs",
   "dep:dotenvy",
   "dep:regex",
   "dep:chrono",
@@ -47,8 +49,8 @@ saphyr-parser.workspace = true
 miette.workspace = true
 thiserror.workspace = true
 indexmap.workspace = true
-serde.workspace = true
-dirs.workspace = true
+serde = { workspace = true, optional = true }
+dirs = { workspace = true, optional = true }
 dotenvy = { workspace = true, optional = true }
 regex = { workspace = true, optional = true }
 chrono = { workspace = true, optional = true }
