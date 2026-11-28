@@ -1,6 +1,8 @@
 use crate::pipeline::config::source::ConfigSource;
 use crate::pipeline::config::span::Span;
+#[cfg(feature = "runtime")]
 use crate::plugin::permissions::DeclaredPermission;
+#[cfg(feature = "runtime")]
 use crate::sanitize::display_safe;
 use miette::{Diagnostic, NamedSource, SourceSpan};
 use thiserror::Error;
@@ -251,6 +253,7 @@ impl ConfigDiagnostic {
     )
   }
 
+  #[cfg(feature = "runtime")]
   #[must_use]
   pub fn missing_grant(source: &ConfigSource, plugin: &str, missing: &DeclaredPermission, span: Span) -> ConfigDiagnostic {
     let values = if missing.values.is_empty() {
@@ -309,6 +312,7 @@ mod tests {
     assert_eq!((span.offset(), span.len()), (3, 8));
   }
 
+  #[cfg(feature = "runtime")]
   #[test]
   fn missing_grant_escapes_plugin_text() {
     use crate::plugin::permissions::PermissionKind;
@@ -332,6 +336,7 @@ mod tests {
     assert!(!help.contains('\u{1b}'), "{help:?}");
   }
 
+  #[cfg(feature = "runtime")]
   fn declared(kind: crate::plugin::permissions::PermissionKind, values: &[&str], reason: &str) -> DeclaredPermission {
     DeclaredPermission {
       kind,
@@ -341,6 +346,7 @@ mod tests {
     }
   }
 
+  #[cfg(feature = "runtime")]
   #[test]
   fn missing_grant_names_the_values_and_tells_what_to_add() {
     use crate::plugin::permissions::PermissionKind;
@@ -364,6 +370,7 @@ mod tests {
     assert_eq!((span.offset(), span.len()), (2, 3));
   }
 
+  #[cfg(feature = "runtime")]
   #[test]
   fn missing_grant_without_values_omits_the_value_list() {
     use crate::plugin::permissions::PermissionKind;

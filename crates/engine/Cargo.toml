@@ -11,38 +11,69 @@ description = "Moonlit engine: WASM component host, pipeline executor, and confi
 
 [lib]
 
+[features]
+default = ["runtime"]
+# Everything past parsing a release file: plugin host, resolvers, cache, registry client and runner.
+runtime = [
+  "dep:dotenvy",
+  "dep:regex",
+  "dep:chrono",
+  "dep:rhai",
+  "dep:tokio",
+  "dep:tokio-util",
+  "dep:oci-client",
+  "dep:reqwest",
+  "dep:serde_json",
+  "dep:serde_yaml_ng",
+  "dep:toml",
+  "dep:sha2",
+  "dep:hex",
+  "dep:base64",
+  "dep:wasmtime",
+  "dep:wasmparser",
+  "dep:wasmtime-wasi",
+  "dep:wasmtime-wasi-http",
+  "dep:anyhow",
+  "dep:hyper",
+  "dep:http-body-util",
+  "dep:globset",
+  "dep:dunce",
+  "dep:semver",
+  "dep:tempfile",
+]
+
 [dependencies]
 saphyr-parser.workspace = true
 miette.workspace = true
 thiserror.workspace = true
 indexmap.workspace = true
-dotenvy.workspace = true
-regex.workspace = true
-chrono.workspace = true
-rhai.workspace = true
-tokio.workspace = true
-tokio-util.workspace = true
-oci-client.workspace = true
-reqwest.workspace = true
 serde.workspace = true
-serde_json.workspace = true
-serde_yaml_ng.workspace = true
-toml.workspace = true
-sha2.workspace = true
-hex.workspace = true
 dirs.workspace = true
-base64.workspace = true
-wasmtime.workspace = true
-wasmparser.workspace = true
-wasmtime-wasi.workspace = true
-wasmtime-wasi-http.workspace = true
-anyhow.workspace = true
-hyper.workspace = true
-http-body-util.workspace = true
-globset.workspace = true
-dunce.workspace = true
-semver.workspace = true
-tempfile.workspace = true
+dotenvy = { workspace = true, optional = true }
+regex = { workspace = true, optional = true }
+chrono = { workspace = true, optional = true }
+rhai = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true }
+tokio-util = { workspace = true, optional = true }
+oci-client = { workspace = true, optional = true }
+reqwest = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+serde_yaml_ng = { workspace = true, optional = true }
+toml = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true }
+hex = { workspace = true, optional = true }
+base64 = { workspace = true, optional = true }
+wasmtime = { workspace = true, optional = true }
+wasmparser = { workspace = true, optional = true }
+wasmtime-wasi = { workspace = true, optional = true }
+wasmtime-wasi-http = { workspace = true, optional = true }
+anyhow = { workspace = true, optional = true }
+hyper = { workspace = true, optional = true }
+http-body-util = { workspace = true, optional = true }
+globset = { workspace = true, optional = true }
+dunce = { workspace = true, optional = true }
+semver = { workspace = true, optional = true }
+tempfile = { workspace = true, optional = true }
 
 [dev-dependencies]
 wit-parser.workspace = true
@@ -54,6 +85,79 @@ criterion.workspace = true
 [[bench]]
 name = "engine"
 harness = false
+required-features = ["runtime"]
+
+[[test]]
+name = "engine_async_components"
+required-features = ["runtime"]
+
+[[test]]
+name = "engine_facade"
+required-features = ["runtime"]
+
+[[test]]
+name = "host_execute"
+required-features = ["runtime"]
+
+[[test]]
+name = "host_fixture"
+required-features = ["runtime"]
+
+[[test]]
+name = "host_instantiate"
+required-features = ["runtime"]
+
+[[test]]
+name = "host_network"
+required-features = ["runtime"]
+
+[[test]]
+name = "host_process"
+required-features = ["runtime"]
+
+[[test]]
+name = "loader"
+required-features = ["runtime"]
+
+[[test]]
+name = "oci_roundtrip"
+required-features = ["runtime"]
+
+[[test]]
+name = "pdk_sample"
+required-features = ["runtime"]
+
+[[test]]
+name = "pdk_utils"
+required-features = ["runtime"]
+
+[[test]]
+name = "pipeline_behavior"
+required-features = ["runtime"]
+
+[[test]]
+name = "plugin_instance"
+required-features = ["runtime"]
+
+[[test]]
+name = "registry_client"
+required-features = ["runtime"]
+
+[[test]]
+name = "resolver_http"
+required-features = ["runtime"]
+
+[[test]]
+name = "resolver_source"
+required-features = ["runtime"]
+
+[[test]]
+name = "runner"
+required-features = ["runtime"]
+
+[[test]]
+name = "wit_contract"
+required-features = ["runtime"]
 
 [lints]
 workspace = true

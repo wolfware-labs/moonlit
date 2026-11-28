@@ -11,7 +11,9 @@ pub use crate::pipeline::config::model::{
   ConfigMap, ConfigValue, FilesystemAccess, Permissions, PipelineConfig, PluginDeclaration, PluginUrl,
 };
 pub use crate::pipeline::config::parser::{parse_config, parse_config_unvalidated};
+#[cfg(feature = "runtime")]
 pub(crate) use crate::pipeline::config::source::ConfigSource;
+#[cfg(feature = "runtime")]
 pub(crate) use crate::pipeline::config::span::Span;
 
 impl PipelineConfig {
