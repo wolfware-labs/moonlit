@@ -13,7 +13,6 @@ pub mod plugin;
 mod redirect;
 #[cfg(feature = "runtime")]
 pub mod registry;
-#[cfg(feature = "runtime")]
 pub mod sanitize;
 #[cfg(feature = "runtime")]
 pub mod scheme;

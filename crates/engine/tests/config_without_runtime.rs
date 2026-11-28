@@ -1,6 +1,7 @@
 #![cfg(not(feature = "runtime"))]
 
 use moonlit_engine::pipeline::config::{FilesystemAccess, PluginUrl, parse_config};
+use moonlit_engine::sanitize::display_safe;
 
 const RELEASE_YML: &str = include_str!("../benches/fixtures/release.yml");
 
@@ -40,4 +41,14 @@ fn a_broken_release_file_reports_a_diagnostic_without_the_plugin_runtime() {
   assert_eq!(diagnostic.message(), "No plugin is declared with the alias 'other'.");
   let span = diagnostic.span().expect("the diagnostic points into the file");
   assert_eq!(&yaml[span.offset()..span.offset() + span.len()], "other.go");
+}
+
+#[test]
+fn a_diagnostic_can_be_escaped_the_way_the_cli_does_without_the_plugin_runtime() {
+  let yaml = "plugins:\n  - name: tp\n    url: file://tp.wasm\nstages:\n  b:\n    - run: \"\\e[2Jother.go\"\n";
+  let diagnostic = parse_config(yaml, "release.yml").expect_err("the step names an undeclared plugin");
+  assert_eq!(diagnostic.message(), "No plugin is declared with the alias '\u{1b}[2Jother'.");
+  let shown = display_safe(diagnostic.message());
+  assert_eq!(shown, "No plugin is declared with the alias '\\x1b[2Jother'.");
+  assert!(!shown.chars().any(char::is_control), "{shown:?}");
 }
