@@ -2,6 +2,12 @@
 
 All notable changes to the Moonlit CLI are documented here.
 
+## [5.1.0](https://github.com/wolfware-labs/moonlit/compare/moonlit-v5.0.0...moonlit-v5.1.0) (2026-11-29)
+
+### Features
+
+* **engine:** let config-only consumers skip the plugin runtime ([#70](https://github.com/wolfware-labs/moonlit/issues/70)) ([cc4caa5](https://github.com/wolfware-labs/moonlit/commit/cc4caa58d170f1ba1e1f5c2edbc58505aca46d4f))
+
 ## [5.0.0](https://github.com/wolfware-labs/moonlit/compare/moonlit-v4.0.1...moonlit-v5.0.0) (2026-11-24)
 
 ### ⚠ BREAKING CHANGES
