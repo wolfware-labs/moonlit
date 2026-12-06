@@ -1,0 +1,59 @@
+name: Release toolchain
+
+# Checks the semantic-release toolchain that .github/workflows/semantic-release.yml
+# runs with a push token: its lock is audited and a dry run proves that a
+# release can still be versioned and its notes generated, with no secrets.
+# A Dependabot bump of that toolchain is the usual change.
+#
+# The job reports, it does not gate: the path filters below mean it cannot be a
+# required check, because a pull request that skips it would wait forever.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/semantic-release/**"
+      - ".releaserc.json"
+      - ".github/workflows/semantic-release.yml"
+      - ".github/workflows/release-toolchain.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/semantic-release/**"
+      - ".releaserc.json"
+      - ".github/workflows/semantic-release.yml"
+      - ".github/workflows/release-toolchain.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: release-toolchain-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions: {}
+
+jobs:
+  dry-run:
+    name: audit and dry run
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Full history and tags, as semantic-release.yml: without them every
+          # commit counts as new.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install Node.js
+        # Same as semantic-release.yml.
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version: "22"
+      - name: Install semantic-release
+        # Same line as semantic-release.yml.
+        run: npm ci --ignore-scripts --prefix .github/semantic-release
+      - name: Audit the lock
+        run: npm audit --package-lock-only --audit-level=low --prefix .github/semantic-release
+      - name: Dry run
+        run: .github/semantic-release/dry-run.sh
