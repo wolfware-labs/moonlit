@@ -11,5 +11,10 @@ crate-type = ["cdylib"]
 [dependencies]
 wit-bindgen = "0.59.0"
 
+[features]
+# Adds the filesystem probes the host_filesystem test drives. The default build
+# stays the artifact the engine benchmarks load.
+fs-probe = []
+
 [profile.release]
 opt-level = "s"
