@@ -114,6 +114,10 @@ name = "host_network"
 required-features = ["runtime"]
 
 [[test]]
+name = "host_filesystem"
+required-features = ["runtime"]
+
+[[test]]
 name = "host_process"
 required-features = ["runtime"]
 
