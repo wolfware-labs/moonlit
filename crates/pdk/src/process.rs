@@ -162,6 +162,7 @@ impl<'a> Command<'a> {
   }
   /// Runs the program in `dir`: the working directory or a folder inside it, given absolute or relative to the
   /// working directory. The host refuses any other folder. Without it the program runs in the working directory.
+  /// This sets where the program starts; it does not confine it, since it runs with the user's own access.
   pub fn cwd(mut self, dir: impl Into<String>) -> Self {
     self.cmd.cwd = Some(dir.into());
     self

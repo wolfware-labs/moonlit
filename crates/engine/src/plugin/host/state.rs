@@ -1,6 +1,6 @@
 use crate::plugin::host::HostEventSink;
 use crate::plugin::host::child_process::{
-  ChildProcess, ChildSandbox, StartError, climbs, is_loader_variable, is_variable_name,
+  ChildProcess, ChildSandbox, StartError, climbs, drive_relative, is_loader_variable, is_variable_name,
 };
 use crate::plugin::host::net::AllowlistHooks;
 use crate::plugin::permissions::{DeclaredPermission, PermissionKind};
@@ -27,6 +27,8 @@ pub enum Rule {
   Folder,
   /// The program path climbs out of a folder with `..`.
   ProgramPath,
+  /// The program names a drive without a root (`C:tool.exe`), which Windows resolves against a current folder.
+  DriveRelative,
 }
 
 /// A sandbox refusal recorded while a plugin ran.
@@ -82,6 +84,10 @@ impl fmt::Display for Denial {
       Some(Rule::ProgramPath) => write!(
         f,
         "blocked from running '{target}' \u{2014} a program path may not contain '..'"
+      ),
+      Some(Rule::DriveRelative) => write!(
+        f,
+        "blocked from running '{target}' \u{2014} a program may not name a drive without a root"
       ),
       Some(Rule::VariableName) => write!(
         f,
@@ -259,6 +265,10 @@ impl HostState {
     if climbs(program) {
       self.deny(Denial::against(Rule::ProgramPath, program));
       return Some(format!("program '{program}' not permitted: its path contains '..'"));
+    }
+    if drive_relative(program, cfg!(windows)) {
+      self.deny(Denial::against(Rule::DriveRelative, program));
+      return Some(format!("program '{program}' not permitted: it names a drive without a root"));
     }
     if !self.exec_allow.is_match(program) {
       self.deny(Denial::ungranted(PermissionKind::Exec, program));
@@ -544,6 +554,29 @@ mod tests {
       warnings(&sink),
       ["blocked from running '/usr/bin/../bin/sh' \u{2014} a program path may not contain '..'"]
     );
+  }
+
+  #[test]
+  fn a_drive_relative_program_is_denied_with_a_fixed_message() {
+    assert_eq!(
+      Denial::against(Rule::DriveRelative, "C:tool.exe").to_string(),
+      "blocked from running 'C:tool.exe' \u{2014} a program may not name a drive without a root"
+    );
+  }
+
+  #[cfg(windows)]
+  #[tokio::test]
+  async fn a_drive_relative_program_is_refused_whatever_is_granted() {
+    let sink = Arc::new(RecordingSink::default());
+    let mut host = state(&["*", "C:tool.exe"], &sink);
+
+    let result = ProcessHost::run(&mut host, command("C:tool.exe", &[])).await.unwrap();
+
+    assert_eq!(
+      exit(result),
+      Err("program 'C:tool.exe' not permitted: it names a drive without a root".to_string())
+    );
+    assert_eq!(host.take_denials(), [Denial::against(Rule::DriveRelative, "C:tool.exe")]);
   }
 
   #[tokio::test]

@@ -5,7 +5,7 @@ use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
 use moonlit_engine::engine::Engine;
 use moonlit_engine::engine::config::EngineSettings;
 use moonlit_engine::pipeline::config::{FilesystemAccess, Permissions, parse_config};
-use moonlit_engine::plugin::host::{HostEventSink, NullSink, ReleaseContext};
+use moonlit_engine::plugin::host::{HostEventSink, NullSink, ReleaseContext, drive_relative};
 use moonlit_engine::plugin::permissions::{DeclaredPermission, PermissionKind, uncovered_required};
 use moonlit_engine::plugin::{Plugin, PluginInstanceConfig};
 use tokio::runtime::Runtime;
@@ -114,5 +114,25 @@ fn check_grants(c: &mut Criterion) {
   });
 }
 
-criterion_group!(benches, parse_release_config, load_plugin, execute_middleware, check_grants);
+fn exec_program_checks(c: &mut Criterion) {
+  c.bench_function("exec_program_checks", |b| {
+    b.iter(|| {
+      ["git", "C:tool.exe", "C:\\tools\\git.exe"]
+        .into_iter()
+        .map(|program| {
+          usize::from(drive_relative(black_box(program), true)) + usize::from(drive_relative(black_box(program), false))
+        })
+        .sum::<usize>()
+    });
+  });
+}
+
+criterion_group!(
+  benches,
+  parse_release_config,
+  load_plugin,
+  execute_middleware,
+  check_grants,
+  exec_program_checks
+);
 criterion_main!(benches);

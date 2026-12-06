@@ -64,6 +64,19 @@ pub fn climbs(program: &str) -> bool {
   Path::new(program).components().any(|c| c == Component::ParentDir)
 }
 
+/// Whether `program` names a drive without a root (`C:tool.exe`). Windows resolves such a program against the
+/// drive's current folder, so it is a path although it holds no separator, and a wildcard grant would otherwise
+/// read it as a name. Other hosts have no drives: there `C:tool.exe` is an ordinary name.
+#[must_use]
+pub fn drive_relative(program: &str, windows: bool) -> bool {
+  let mut chars = program.chars();
+  windows
+    && matches!(
+      (chars.next(), chars.next(), chars.next()),
+      (Some(drive), Some(':'), after) if drive.is_ascii_alphabetic() && !matches!(after, Some('/' | '\\'))
+    )
+}
+
 /// What a program a plugin runs may see of the host: its environment and the folder it runs in. Not `Debug`: the
 /// environment holds granted secrets.
 pub struct ChildSandbox {
@@ -128,6 +141,10 @@ pub struct ChildProcess {
 }
 
 impl ChildProcess {
+  /// Starts `command` as a native process with the user's own access. `sandbox` fixes its environment and the
+  /// folder it starts in, and nothing confines it after that: the plugin's `filesystem` and `network`
+  /// permissions do not apply to it, so a granted program can read other folders, reach any host and start
+  /// other programs.
   pub fn start(command: &Command, sandbox: &ChildSandbox) -> Result<Self, StartError> {
     let requested = command.cwd.as_deref();
     let folder = match sandbox.folder(requested) {
@@ -536,6 +553,30 @@ mod tests {
     }
     for name in ["", "PATH=x", "=", "=C:", "A=", "A\0B"] {
       assert!(!is_variable_name(name), "{name:?}");
+    }
+  }
+
+  #[test]
+  fn a_program_naming_a_drive_without_a_root_is_drive_relative_on_windows_only() {
+    for program in ["C:tool.exe", "c:", "C:..", "z:x", "C:tool.exe:stream"] {
+      assert!(drive_relative(program, true), "{program}");
+      assert!(!drive_relative(program, false), "{program}");
+    }
+    for program in [
+      "",
+      "git",
+      "C",
+      "1:x",
+      "tool.exe:stream",
+      "ab:c",
+      "C:/x",
+      "C:\\x",
+      "\\\\srv\\share\\x",
+      "\\\\?\\C:\\x",
+      "/x",
+      "bin/tool",
+    ] {
+      assert!(!drive_relative(program, true), "{program}");
     }
   }
 

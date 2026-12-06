@@ -96,7 +96,14 @@ moonlit_plugin! {
   Values are literal or use the `*` and `?` wildcards; `[`, `]`, `{`, `}` and `\` do not compile.
   A wildcard never matches `/` (`**` means what `*` does), so `exec(["git*"])` covers `git` and `git-lfs`
   but no program given by path; grant a path by spelling its folders out (`/usr/bin/*`). A program path
-  that contains `..` is always refused.
+  that contains `..` is always refused. On Windows a program that names a drive without a root (`C:tool.exe`) is always refused too, since it
+  resolves against the drive's current folder.
+- A program the plugin runs is a native process with the user's own access. The `filesystem` and `network`
+  permissions apply to the plugin's own calls, not to that program, and the working directory only sets where
+  it starts; it is not a boundary. A granted `sh`, `python` or `curl` can read files outside the working
+  directory, reach any host, and start programs the `exec` grant does not list. Grant `exec` only for programs
+  you trust with that access. Confining these programs at the OS level is tracked in
+  [#72](https://github.com/wolfware-labs/moonlit/issues/72).
 - A program the plugin runs starts in the working directory, or in a folder inside it when the plugin names
   one. It sees a fixed set of host variables (`PATH`, `HOME`, `TMPDIR`, `LANG`, `LC_*`, `TZ`, `USER`,
   `LOGNAME`, or their Windows counterparts), the variables granted under `env`, and the ones the plugin sets
