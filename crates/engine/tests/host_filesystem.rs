@@ -191,4 +191,7 @@ async fn grants_nothing_when_access_is_none() {
   let mut p = plugin(&sb.work, FilesystemAccess::None).await;
   let (ok, detail) = probe(&mut p, "read", "inside.txt").await;
   assert!(!ok, "no grant means no folder, got: {detail}");
+  // Asked for directly, the host lists no preopen at all, not an empty or another one.
+  let (ok, detail) = probe(&mut p, "raw-open", "inside.txt").await;
+  assert!(!ok && detail == "no preopen", "no grant means no preopen, got: {detail}");
 }
