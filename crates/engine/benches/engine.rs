@@ -114,17 +114,19 @@ fn check_grants(c: &mut Criterion) {
   });
 }
 
+/// How many of a name, a drive-relative and a rooted program `drive_relative` flags, as Windows and as another host.
+fn drive_relative_hits() -> usize {
+  ["git", "C:tool.exe", "C:\\tools\\git.exe"]
+    .into_iter()
+    .map(|program| {
+      usize::from(drive_relative(black_box(program), true)) + usize::from(drive_relative(black_box(program), false))
+    })
+    .sum()
+}
+
 fn exec_program_checks(c: &mut Criterion) {
-  c.bench_function("exec_program_checks", |b| {
-    b.iter(|| {
-      ["git", "C:tool.exe", "C:\\tools\\git.exe"]
-        .into_iter()
-        .map(|program| {
-          usize::from(drive_relative(black_box(program), true)) + usize::from(drive_relative(black_box(program), false))
-        })
-        .sum::<usize>()
-    });
-  });
+  assert_eq!(drive_relative_hits(), 1, "only C:tool.exe, and only as Windows");
+  c.bench_function("exec_program_checks", |b| b.iter(drive_relative_hits));
 }
 
 criterion_group!(

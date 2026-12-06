@@ -583,6 +583,18 @@ mod tests {
     );
   }
 
+  #[cfg(not(windows))]
+  #[tokio::test]
+  async fn off_windows_a_drive_form_program_is_an_ordinary_name_for_the_grant() {
+    let sink = Arc::new(RecordingSink::default());
+    let mut host = state(&[], &sink);
+
+    let result = ProcessHost::run(&mut host, command("C:tool.exe", &[])).await.unwrap();
+
+    assert_eq!(exit(result), Err("program 'C:tool.exe' not permitted".to_string()));
+    assert_eq!(host.take_denials(), [Denial::ungranted(PermissionKind::Exec, "C:tool.exe")]);
+  }
+
   #[cfg(windows)]
   #[tokio::test]
   async fn a_drive_relative_program_is_refused_whatever_is_granted() {

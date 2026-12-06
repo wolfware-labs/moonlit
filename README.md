@@ -44,6 +44,8 @@ declares, per plugin, which hosts it may reach, which programs it may execute, w
 environment variables it may read, and whether it may touch the working directory at all.
 
 - **Sandboxed by default.** Capabilities are granted in the pipeline file.
+  A program granted under `exec` is a native process with your own access, though: `filesystem`
+  and `network` do not limit it.
 - **Portable plugins.** Components are architecture-independent and cached by content.
 - **One file to read.** Plugins, permissions, stages, and conditions all live in a
   single YAML document.
