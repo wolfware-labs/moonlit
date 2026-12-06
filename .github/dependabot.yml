@@ -1,11 +1,19 @@
 version: 2
 updates:
+  # The npm, cargo and github-actions entries wait 14 days before proposing a
+  # release, the same cooldown the house checks enforce on a bot's pull
+  # request; Dependabot's default is 3. Security updates bypass a cooldown.
+  # The docker entry has none: it gets no security updates, so a cooldown
+  # would only delay a base-image fix.
+
   # Actions are pinned to commit SHAs, which only helps if something moves them.
   # Dependabot rewrites the SHA and its trailing version comment together.
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 14
 
   # The Dockerfile's base image is pinned by digest; this moves the digest.
   - package-ecosystem: docker
@@ -17,6 +25,8 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 14
     groups:
       # These cannot move independently: wasmtime pins wasmparser and wit-parser
       # to an exact minor, so bumping one alone leaves two copies in the graph.
@@ -50,3 +60,14 @@ updates:
     directory: /scripts/semantic-release
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 14
+    groups:
+      # Minor and patch bumps in one PR; each major gets its own PR, and with
+      # it its own run of release-toolchain.yml.
+      semantic-release-compatible:
+        patterns:
+          - "*"
+        update-types:
+          - minor
+          - patch
