@@ -610,6 +610,24 @@ mod tests {
     assert_eq!(host.take_denials(), [Denial::against(Rule::DriveRelative, "C:tool.exe")]);
   }
 
+  #[cfg(windows)]
+  #[tokio::test]
+  async fn a_wildcard_grant_never_matches_a_rooted_program_written_with_backslashes() {
+    let sink = Arc::new(RecordingSink::default());
+    let mut host = state(&["*", "git*"], &sink);
+
+    for program in [
+      "C:\\tool.exe",
+      "\\tool.exe",
+      "\\\\server\\share\\tool.exe",
+      "\\\\?\\C:\\tool.exe",
+      "bin\\tool.exe",
+    ] {
+      let result = ProcessHost::run(&mut host, command(program, &[])).await.unwrap();
+      assert_eq!(exit(result), Err(format!("program '{program}' not permitted")), "{program}");
+    }
+  }
+
   #[tokio::test]
   async fn a_wildcard_in_a_grant_does_not_cross_a_path_separator() {
     let sink = Arc::new(RecordingSink::default());
