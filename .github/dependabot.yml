@@ -45,8 +45,8 @@ updates:
           - patch
 
   # The semantic-release toolchain runs with a push token, so it is locked in
-  # .github/semantic-release/package-lock.json and only moves through reviewed PRs.
+  # scripts/semantic-release/package-lock.json and only moves through reviewed PRs.
   - package-ecosystem: npm
-    directory: /.github/semantic-release
+    directory: /scripts/semantic-release
     schedule:
       interval: weekly

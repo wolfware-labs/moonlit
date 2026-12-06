@@ -12,14 +12,14 @@ on:
   push:
     branches: [main]
     paths:
-      - ".github/semantic-release/**"
+      - "scripts/semantic-release/**"
       - ".releaserc.json"
       - ".github/workflows/semantic-release.yml"
       - ".github/workflows/release-toolchain.yml"
   pull_request:
     branches: [main]
     paths:
-      - ".github/semantic-release/**"
+      - "scripts/semantic-release/**"
       - ".releaserc.json"
       - ".github/workflows/semantic-release.yml"
       - ".github/workflows/release-toolchain.yml"
@@ -52,8 +52,8 @@ jobs:
           node-version: "22"
       - name: Install semantic-release
         # Same line as semantic-release.yml.
-        run: npm ci --ignore-scripts --prefix .github/semantic-release
+        run: npm ci --ignore-scripts --prefix scripts/semantic-release
       - name: Audit the lock
-        run: npm audit --package-lock-only --audit-level=low --prefix .github/semantic-release
+        run: npm audit --package-lock-only --audit-level=low --prefix scripts/semantic-release
       - name: Dry run
-        run: .github/semantic-release/dry-run.sh
+        run: scripts/semantic-release/dry-run.sh
