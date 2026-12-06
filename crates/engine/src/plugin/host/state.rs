@@ -262,13 +262,9 @@ impl HostState {
   /// Why `cmd` may not run, recorded as a denial, or `None` when it may.
   fn refuse_exec(&self, cmd: &Command) -> Option<String> {
     let program = &cmd.program;
-    if climbs(program) {
-      self.deny(Denial::against(Rule::ProgramPath, program));
-      return Some(format!("program '{program}' not permitted: its path contains '..'"));
-    }
-    if drive_relative(program, cfg!(windows)) {
-      self.deny(Denial::against(Rule::DriveRelative, program));
-      return Some(format!("program '{program}' not permitted: it names a drive without a root"));
+    if let Some((rule, why)) = program_rule(program, cfg!(windows)) {
+      self.deny(Denial::against(rule, program));
+      return Some(format!("program '{program}' not permitted: {why}"));
     }
     if !self.exec_allow.is_match(program) {
       self.deny(Denial::ungranted(PermissionKind::Exec, program));
@@ -359,6 +355,18 @@ impl HostChild for HostState {
   async fn drop(&mut self, rep: Resource<ChildProcess>) -> wasmtime::Result<()> {
     let _ = self.table.delete(rep)?;
     Ok(())
+  }
+}
+
+/// The rule `program` breaks whatever is granted, with the reason its refusal gives, or `None`. `windows` picks the
+/// host's path rules, so both sides are tested on every host.
+fn program_rule(program: &str, windows: bool) -> Option<(Rule, &'static str)> {
+  if climbs(program) {
+    Some((Rule::ProgramPath, "its path contains '..'"))
+  } else if drive_relative(program, windows) {
+    Some((Rule::DriveRelative, "it names a drive without a root"))
+  } else {
+    None
   }
 }
 
@@ -554,6 +562,17 @@ mod tests {
       warnings(&sink),
       ["blocked from running '/usr/bin/../bin/sh' \u{2014} a program path may not contain '..'"]
     );
+  }
+
+  #[test]
+  fn a_program_breaks_a_rule_by_its_path_or_its_drive_on_either_host() {
+    let climbs = Some((Rule::ProgramPath, "its path contains '..'"));
+    let drive = Some((Rule::DriveRelative, "it names a drive without a root"));
+    assert_eq!(program_rule("bin/../sh", false), climbs);
+    assert_eq!(program_rule("bin/../sh", true), climbs);
+    assert_eq!(program_rule("C:tool.exe", true), drive);
+    assert_eq!(program_rule("C:tool.exe", false), None);
+    assert_eq!(program_rule("git", true), None);
   }
 
   #[test]
