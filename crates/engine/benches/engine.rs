@@ -5,7 +5,7 @@ use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
 use moonlit_engine::engine::Engine;
 use moonlit_engine::engine::config::EngineSettings;
 use moonlit_engine::pipeline::config::{FilesystemAccess, Permissions, parse_config};
-use moonlit_engine::plugin::host::{HostEventSink, NullSink, ReleaseContext};
+use moonlit_engine::plugin::host::{HostEventSink, NullSink, ReleaseContext, drive_relative};
 use moonlit_engine::plugin::permissions::{DeclaredPermission, PermissionKind, uncovered_required};
 use moonlit_engine::plugin::{Plugin, PluginInstanceConfig};
 use tokio::runtime::Runtime;
@@ -114,5 +114,27 @@ fn check_grants(c: &mut Criterion) {
   });
 }
 
-criterion_group!(benches, parse_release_config, load_plugin, execute_middleware, check_grants);
+/// How many of a name, a drive-relative and a rooted program `drive_relative` flags, as Windows and as another host.
+fn drive_relative_hits() -> usize {
+  ["git", "C:tool.exe", "C:\\tools\\git.exe"]
+    .into_iter()
+    .map(|program| {
+      usize::from(drive_relative(black_box(program), true)) + usize::from(drive_relative(black_box(program), false))
+    })
+    .sum()
+}
+
+fn exec_program_checks(c: &mut Criterion) {
+  assert_eq!(drive_relative_hits(), 1, "only C:tool.exe, and only as Windows");
+  c.bench_function("exec_program_checks", |b| b.iter(drive_relative_hits));
+}
+
+criterion_group!(
+  benches,
+  parse_release_config,
+  load_plugin,
+  execute_middleware,
+  check_grants,
+  exec_program_checks
+);
 criterion_main!(benches);

@@ -2,6 +2,12 @@
 
 All notable changes to the Moonlit CLI are documented here.
 
+## [5.1.1](https://github.com/wolfware-labs/moonlit/compare/moonlit-v5.1.0...moonlit-v5.1.1) (2026-12-06)
+
+### Bug Fixes
+
+* **engine:** refuse a drive-relative program on Windows ([#73](https://github.com/wolfware-labs/moonlit/issues/73)) ([76c8b11](https://github.com/wolfware-labs/moonlit/commit/76c8b11e6fd125fc1f392139a736eaada5410e59)), closes [#72](https://github.com/wolfware-labs/moonlit/issues/72)
+
 ## [5.1.0](https://github.com/wolfware-labs/moonlit/compare/moonlit-v5.0.0...moonlit-v5.1.0) (2026-11-29)
 
 ### Features

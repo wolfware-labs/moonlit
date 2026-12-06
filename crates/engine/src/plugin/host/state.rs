@@ -1,6 +1,6 @@
 use crate::plugin::host::HostEventSink;
 use crate::plugin::host::child_process::{
-  ChildProcess, ChildSandbox, StartError, climbs, is_loader_variable, is_variable_name,
+  ChildProcess, ChildSandbox, StartError, climbs, drive_relative, is_loader_variable, is_variable_name,
 };
 use crate::plugin::host::net::AllowlistHooks;
 use crate::plugin::permissions::{DeclaredPermission, PermissionKind};
@@ -27,6 +27,8 @@ pub enum Rule {
   Folder,
   /// The program path climbs out of a folder with `..`.
   ProgramPath,
+  /// The program names a drive without a root (`C:tool.exe`), which Windows resolves against a current folder.
+  DriveRelative,
 }
 
 /// A sandbox refusal recorded while a plugin ran.
@@ -82,6 +84,10 @@ impl fmt::Display for Denial {
       Some(Rule::ProgramPath) => write!(
         f,
         "blocked from running '{target}' \u{2014} a program path may not contain '..'"
+      ),
+      Some(Rule::DriveRelative) => write!(
+        f,
+        "blocked from running '{target}' \u{2014} a program may not name a drive without a root"
       ),
       Some(Rule::VariableName) => write!(
         f,
@@ -256,9 +262,9 @@ impl HostState {
   /// Why `cmd` may not run, recorded as a denial, or `None` when it may.
   fn refuse_exec(&self, cmd: &Command) -> Option<String> {
     let program = &cmd.program;
-    if climbs(program) {
-      self.deny(Denial::against(Rule::ProgramPath, program));
-      return Some(format!("program '{program}' not permitted: its path contains '..'"));
+    if let Some((rule, why)) = program_rule(program, cfg!(windows)) {
+      self.deny(Denial::against(rule, program));
+      return Some(format!("program '{program}' not permitted: {why}"));
     }
     if !self.exec_allow.is_match(program) {
       self.deny(Denial::ungranted(PermissionKind::Exec, program));
@@ -349,6 +355,18 @@ impl HostChild for HostState {
   async fn drop(&mut self, rep: Resource<ChildProcess>) -> wasmtime::Result<()> {
     let _ = self.table.delete(rep)?;
     Ok(())
+  }
+}
+
+/// The rule `program` breaks whatever is granted, with the reason its refusal gives, or `None`. `windows` picks the
+/// host's path rules, so both sides are tested on every host.
+fn program_rule(program: &str, windows: bool) -> Option<(Rule, &'static str)> {
+  if climbs(program) {
+    Some((Rule::ProgramPath, "its path contains '..'"))
+  } else if drive_relative(program, windows) {
+    Some((Rule::DriveRelative, "it names a drive without a root"))
+  } else {
+    None
   }
 }
 
@@ -544,6 +562,70 @@ mod tests {
       warnings(&sink),
       ["blocked from running '/usr/bin/../bin/sh' \u{2014} a program path may not contain '..'"]
     );
+  }
+
+  #[test]
+  fn a_program_breaks_a_rule_by_its_path_or_its_drive_on_either_host() {
+    let climbs = Some((Rule::ProgramPath, "its path contains '..'"));
+    let drive = Some((Rule::DriveRelative, "it names a drive without a root"));
+    assert_eq!(program_rule("bin/../sh", false), climbs);
+    assert_eq!(program_rule("bin/../sh", true), climbs);
+    assert_eq!(program_rule("C:tool.exe", true), drive);
+    assert_eq!(program_rule("C:tool.exe", false), None);
+    assert_eq!(program_rule("git", true), None);
+  }
+
+  #[test]
+  fn a_drive_relative_program_is_denied_with_a_fixed_message() {
+    assert_eq!(
+      Denial::against(Rule::DriveRelative, "C:tool.exe").to_string(),
+      "blocked from running 'C:tool.exe' \u{2014} a program may not name a drive without a root"
+    );
+  }
+
+  #[cfg(not(windows))]
+  #[tokio::test]
+  async fn off_windows_a_drive_form_program_is_an_ordinary_name_for_the_grant() {
+    let sink = Arc::new(RecordingSink::default());
+    let mut host = state(&[], &sink);
+
+    let result = ProcessHost::run(&mut host, command("C:tool.exe", &[])).await.unwrap();
+
+    assert_eq!(exit(result), Err("program 'C:tool.exe' not permitted".to_string()));
+    assert_eq!(host.take_denials(), [Denial::ungranted(PermissionKind::Exec, "C:tool.exe")]);
+  }
+
+  #[cfg(windows)]
+  #[tokio::test]
+  async fn a_drive_relative_program_is_refused_whatever_is_granted() {
+    let sink = Arc::new(RecordingSink::default());
+    let mut host = state(&["*", "C:tool.exe"], &sink);
+
+    let result = ProcessHost::run(&mut host, command("C:tool.exe", &[])).await.unwrap();
+
+    assert_eq!(
+      exit(result),
+      Err("program 'C:tool.exe' not permitted: it names a drive without a root".to_string())
+    );
+    assert_eq!(host.take_denials(), [Denial::against(Rule::DriveRelative, "C:tool.exe")]);
+  }
+
+  #[cfg(windows)]
+  #[tokio::test]
+  async fn a_wildcard_grant_never_matches_a_rooted_program_written_with_backslashes() {
+    let sink = Arc::new(RecordingSink::default());
+    let mut host = state(&["*", "git*"], &sink);
+
+    for program in [
+      "C:\\tool.exe",
+      "\\tool.exe",
+      "\\\\server\\share\\tool.exe",
+      "\\\\?\\C:\\tool.exe",
+      "bin\\tool.exe",
+    ] {
+      let result = ProcessHost::run(&mut host, command(program, &[])).await.unwrap();
+      assert_eq!(exit(result), Err(format!("program '{program}' not permitted")), "{program}");
+    }
   }
 
   #[tokio::test]
