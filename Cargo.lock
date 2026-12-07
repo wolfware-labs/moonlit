@@ -2293,7 +2293,7 @@ dependencies = [
 
 [[package]]
 name = "moonlit-pdk"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "chrono",
  "flate2",
@@ -2306,7 +2306,7 @@ dependencies = [
 
 [[package]]
 name = "moonlit-pdk-macros"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "base64 0.23.1",
  "proc-macro2",
