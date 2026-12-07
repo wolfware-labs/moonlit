@@ -65,7 +65,7 @@ syn = "3"
 quote = "1"
 proc-macro2 = "1"
 flate2 = "1"
-criterion = { package = "codspeed-criterion-compat", version = "6.0.0", default-features = false, features = ["cargo_bench_support"] }
+criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
 semver = "1"
 
 # The profile that 'dist' will build with
