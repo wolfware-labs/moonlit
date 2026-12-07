@@ -157,7 +157,7 @@ jobs:
       # Builds every benchmark and runs each once as a test, so they keep
       # compiling and running; `cargo bench` measures them locally.
       - name: Run each benchmark once
-        run: cargo bench --workspace --locked --bench '*' -- --test
+        run: cargo bench --workspace --locked --no-fail-fast --bench '*' -- --test
 
   docker:
     name: docker image
