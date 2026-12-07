@@ -142,15 +142,10 @@ jobs:
     timeout-minutes: 60
     permissions:
       contents: read
-      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install cargo-codspeed
-        uses: taiki-e/install-action@a4d3f3f761dcd95cce1b72cb61cb6d1963438177 # v2.87.30
-        with:
-          tool: cargo-codspeed@6.0.0
       - name: Cache cargo
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
@@ -158,17 +153,11 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: ${{ runner.os }}-cargo-codspeed-${{ hashFiles('**/Cargo.lock') }}
-      - name: Build the benchmarks
-        run: cargo codspeed build --workspace --locked
+          key: ${{ runner.os }}-cargo-bench-${{ hashFiles('**/Cargo.lock') }}
+      # Builds every benchmark and runs each once as a test, so they keep
+      # compiling and running; `cargo bench` measures them locally.
       - name: Run each benchmark once
-        run: cargo codspeed run
-      - name: Measure on CodSpeed
-        continue-on-error: true
-        uses: CodSpeedHQ/action@78102a468f96d8e0ccb92d0ec49425753fc42062 # v5.6.0
-        with:
-          mode: simulation
-          run: cargo codspeed run
+        run: cargo bench --workspace --locked --no-fail-fast --bench '*' -- --test
 
   docker:
     name: docker image
