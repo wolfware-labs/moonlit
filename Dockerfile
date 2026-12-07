@@ -10,7 +10,7 @@
 # A bare `docker build .` on a clean checkout fails with
 # "COPY failed: no source files were specified". That is expected.
 
-FROM debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 
 ARG TARGETARCH
 ARG MOONLIT_VERSION=dev
