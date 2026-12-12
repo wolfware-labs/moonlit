@@ -12,19 +12,17 @@ loads plugins as sandboxed WebAssembly components. The workspace lives under
 
 ## Security boundary
 
-`crates/engine/src/host/` is the plugin sandbox. Treat any change under it as
-security-relevant and say so in the review:
+The plugin host lives in `crates/engine/src/plugin/host/`. Review changes to how
+it enforces filesystem, environment, subprocess and network grants.
 
-- `perms.rs` builds the WASI context from the `filesystem` and `env` grants
-  (`build_wasi_ctx`): a filtered environment, plus a preopened working directory
-  only when the grant is not `none`. A widened grant changes what every plugin
-  may do.
-- `exec` is not a WASI permission, since WASI has no subprocess concept.
-  `perms.rs` compiles the allowlist, `host/mod.rs` holds it as
-  `HostState.exec_allow`, and `imports.rs` checks it before each spawn or run.
-- `net.rs` allows or denies each outbound HTTP request against the plugin's
-  `permissions.network` allowlist. The deny path must run before anything
-  reaches a socket. A denial that only logs is a sandbox escape.
+- In `auth.rs`, `build_wasi_ctx` filters the environment and preopens the
+  working directory only when the filesystem grant permits it.
+- `Plugin::instantiate` in `crates/engine/src/plugin/mod.rs` builds the
+  executable allowlist with `build_globset` and passes it to `HostState`.
+  In `state.rs`, both `spawn` and `run` go through `start`, which checks
+  the command before launching the child.
+- In `net.rs`, `AllowlistHooks::send_request` checks the destination host
+  against the network grant before forwarding the request.
 
 Plugins are untrusted. A change that lets one reach the filesystem, the network,
 or a subprocess beyond its declared grants is a defect regardless of tests.
