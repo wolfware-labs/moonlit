@@ -65,6 +65,10 @@ harness = false
 name = "plugin_inspect"
 harness = false
 
+[[bench]]
+name = "plugin_new"
+harness = false
+
 [target.'cfg(unix)'.dev-dependencies]
 libc = "0.2"
 

@@ -12,6 +12,8 @@ use tokio::runtime::Runtime;
 
 const FIXTURE: &[u8] = include_bytes!("../tests/fixtures/test_plugin.wasm");
 
+const PDK_SAMPLE: &[u8] = include_bytes!("../tests/fixtures/pdk_sample.wasm");
+
 const RELEASE_YML: &str = include_str!("fixtures/release.yml");
 
 fn instance_config() -> PluginInstanceConfig {
@@ -65,25 +67,43 @@ fn load_plugin(c: &mut Criterion) {
 fn execute_middleware(c: &mut Criterion) {
   let rt = Runtime::new().expect("tokio runtime");
   let (engine, _cache) = engine();
-  let mut instance = rt
-    .block_on(Plugin::instantiate(&engine, FIXTURE, instance_config(), Arc::new(NullSink)))
-    .expect("instantiate");
-  rt.block_on(instance.init(&serde_json::json!({}))).expect("init");
-  let step_config = serde_json::json!({ "name": "acme-service", "version": "1.4.0" });
   let context = ReleaseContext {
     working_directory: "/work".to_string(),
     step_name: "compile".to_string(),
   };
-  c.bench_function("execute_middleware", |b| {
-    b.iter_batched(
-      || context.clone(),
-      |ctx| {
-        rt.block_on(instance.execute("log-and-output", ctx, black_box(&step_config)))
-          .expect("execute")
-      },
-      BatchSize::SmallInput,
-    );
-  });
+  let cases = [
+    (
+      "execute_middleware",
+      FIXTURE,
+      "log-and-output",
+      serde_json::json!({ "name": "acme-service", "version": "1.4.0" }),
+    ),
+    (
+      "execute_pdk_sample",
+      PDK_SAMPLE,
+      "echo",
+      serde_json::json!({ "times": "3", "label": "hi" }),
+    ),
+  ];
+  for (name, component, middleware, config) in cases {
+    let mut instance = rt
+      .block_on(Plugin::instantiate(&engine, component, instance_config(), Arc::new(NullSink)))
+      .expect("instantiate");
+    rt.block_on(instance.init(&serde_json::json!({}))).expect("init");
+    c.bench_function(name, |b| {
+      b.iter_batched(
+        || context.clone(),
+        |ctx| {
+          let result = rt
+            .block_on(instance.execute(middleware, ctx, black_box(&config)))
+            .expect("execute");
+          assert!(result.successful, "{:?}", result.error_message);
+          result
+        },
+        BatchSize::SmallInput,
+      );
+    });
+  }
 }
 
 fn declaration(kind: PermissionKind, values: &[&str], optional: bool) -> DeclaredPermission {
