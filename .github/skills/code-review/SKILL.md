@@ -19,8 +19,13 @@ it enforces filesystem, environment, subprocess and network grants.
   working directory only when the filesystem grant permits it.
 - `Plugin::instantiate` in `crates/engine/src/plugin/mod.rs` builds the
   executable allowlist with `build_globset` and passes it to `HostState`.
-  In `state.rs`, both `spawn` and `run` go through `start`, which checks
-  the command before launching the child.
+  In `state.rs`, both `spawn` and `run` go through `start`. Review
+  `refuse_exec` for program path and allowlist checks and `refuse_variable`
+  for variables the plugin supplies.
+- In `child_process.rs`, `ChildSandbox::new` builds the child environment.
+  `ChildSandbox::folder` checks the starting directory before the child
+  launches. Once launched, a native child runs with the host account's
+  filesystem and network access.
 - In `net.rs`, `AllowlistHooks::send_request` checks the destination host
   against the network grant before forwarding the request.
 
