@@ -31,12 +31,14 @@ or a subprocess beyond its declared grants is a defect regardless of tests.
 
 ## The WIT contract
 
-`crates/engine/wit/` is the single source of truth for the `moonlit:plugin` ABI.
-`crates/pdk/wit/` is a verbatim copy, because a published crate cannot reference
-a sibling by path; `scripts/check-wit-sync.sh` verifies the two trees match.
+The host and guest bindings share the WIT contract in `crates/pdk/wit/`.
+The engine selects the `plugin-host` world in `crates/engine/src/plugin/wit.rs`.
+The guest SDK selects the `plugin` world in `crates/pdk/src/lib.rs`.
+Run `cargo test -p moonlit-engine --test wit_contract` to check the shipped WIT
+package against the identifier used in published plugin metadata.
 
 If a PR changes the WIT package version, `PLUGIN_WORLD` in
-`crates/engine/src/publish.rs` must move with it, and the registry's
+`crates/engine/src/plugin/artifact.rs` must move with it, and the registry's
 `SupportedWorld` has to move in the same deploy window. Flag that explicitly.
 
 ## Commit messages drive releases
