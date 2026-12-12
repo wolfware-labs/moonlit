@@ -15,6 +15,9 @@ loads plugins as sandboxed WebAssembly components. The workspace lives under
 The plugin host lives in `crates/engine/src/plugin/host/`. Review changes to how
 it enforces filesystem, environment, subprocess and network grants.
 
+- In `crates/engine/src/pipeline/loader.rs`, `reject_ungranted` checks the
+  required permissions each plugin declared. A missing grant must stop
+  pipeline loading before any plugin's `init` runs.
 - In `auth.rs`, `build_wasi_ctx` filters the environment and preopens the
   working directory only when the filesystem grant permits it.
 - `Plugin::instantiate` in `crates/engine/src/plugin/mod.rs` builds the
@@ -27,7 +30,8 @@ it enforces filesystem, environment, subprocess and network grants.
   launches. Once launched, a native child runs with the host account's
   filesystem and network access.
 - In `net.rs`, `AllowlistHooks::send_request` checks the destination host
-  against the network grant before forwarding the request.
+  against the network grant. A denied request must return before it reaches
+  the network.
 
 Plugins are untrusted. A change that lets one reach the filesystem, the network,
 or a subprocess beyond its declared grants is a defect regardless of tests.
