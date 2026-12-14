@@ -2,6 +2,12 @@
 
 All notable changes to the Moonlit CLI are documented here.
 
+## [5.1.2](https://github.com/wolfware-labs/moonlit/compare/moonlit-v5.1.1...moonlit-v5.1.2) (2026-12-14)
+
+### Bug Fixes
+
+* **docs:** repair engine rustdoc and plugin review references ([#77](https://github.com/wolfware-labs/moonlit/issues/77)) ([f8eeaaf](https://github.com/wolfware-labs/moonlit/commit/f8eeaaf9b9405c1ef67b092712a2d0d5fc340ee5))
+
 ## [5.1.1](https://github.com/wolfware-labs/moonlit/compare/moonlit-v5.1.0...moonlit-v5.1.1) (2026-12-06)
 
 ### Bug Fixes
