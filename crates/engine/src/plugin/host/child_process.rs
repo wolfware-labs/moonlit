@@ -203,8 +203,8 @@ impl ChildProcess {
     })
   }
 
-  /// The child's exit code, [`UNKNOWN_EXIT`] when it gave none. Waits for the exit the first time and keeps the
-  /// code.
+  /// Waits for the child's exit code on the first call and reuses it on later calls.
+  /// Returns `-1` if the child has no numeric exit code or the wait result is unavailable.
   pub async fn wait_code(&mut self) -> i32 {
     if let Some(rx) = self.exit_rx.take() {
       self.exit_cached = Some(rx.await.unwrap_or(UNKNOWN_EXIT));

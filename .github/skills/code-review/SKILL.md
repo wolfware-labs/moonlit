@@ -12,31 +12,40 @@ loads plugins as sandboxed WebAssembly components. The workspace lives under
 
 ## Security boundary
 
-`crates/engine/src/host/` is the plugin sandbox. Treat any change under it as
-security-relevant and say so in the review:
+The plugin host lives in `crates/engine/src/plugin/host/`. Review changes to how
+it enforces filesystem, environment, subprocess and network grants.
 
-- `perms.rs` builds the WASI context from the `filesystem` and `env` grants
-  (`build_wasi_ctx`): a filtered environment, plus a preopened working directory
-  only when the grant is not `none`. A widened grant changes what every plugin
-  may do.
-- `exec` is not a WASI permission, since WASI has no subprocess concept.
-  `perms.rs` compiles the allowlist, `host/mod.rs` holds it as
-  `HostState.exec_allow`, and `imports.rs` checks it before each spawn or run.
-- `net.rs` allows or denies each outbound HTTP request against the plugin's
-  `permissions.network` allowlist. The deny path must run before anything
-  reaches a socket. A denial that only logs is a sandbox escape.
+- In `crates/engine/src/pipeline/loader.rs`, `reject_ungranted` checks the
+  required permissions each plugin declared. A missing grant must stop
+  pipeline loading before any plugin's `init` runs.
+- In `auth.rs`, `build_wasi_ctx` filters the environment and preopens the
+  working directory only when the filesystem grant permits it.
+- `Plugin::instantiate` in `crates/engine/src/plugin/mod.rs` builds the
+  executable allowlist with `build_globset` and passes it to `HostState`.
+  In `state.rs`, both `spawn` and `run` go through `start`. Review
+  `refuse_exec` for program path and allowlist checks and `refuse_variable`
+  for variables the plugin supplies.
+- In `child_process.rs`, `ChildSandbox::new` builds the child environment.
+  `ChildSandbox::folder` checks the starting directory before the child
+  launches. Once launched, a native child runs with the host account's
+  filesystem and network access.
+- In `net.rs`, `AllowlistHooks::send_request` checks the destination host
+  against the network grant. A denied request must return before it reaches
+  the network.
 
 Plugins are untrusted. A change that lets one reach the filesystem, the network,
 or a subprocess beyond its declared grants is a defect regardless of tests.
 
 ## The WIT contract
 
-`crates/engine/wit/` is the single source of truth for the `moonlit:plugin` ABI.
-`crates/pdk/wit/` is a verbatim copy, because a published crate cannot reference
-a sibling by path; `scripts/check-wit-sync.sh` verifies the two trees match.
+The host and guest bindings share the WIT contract in `crates/pdk/wit/`.
+The engine selects the `plugin-host` world in `crates/engine/src/plugin/wit.rs`.
+The guest SDK selects the `plugin` world in `crates/pdk/src/lib.rs`.
+Run `cargo test -p moonlit-engine --test wit_contract` to check the shipped WIT
+package against the identifier used in published plugin metadata.
 
 If a PR changes the WIT package version, `PLUGIN_WORLD` in
-`crates/engine/src/publish.rs` must move with it, and the registry's
+`crates/engine/src/plugin/artifact.rs` must move with it, and the registry's
 `SupportedWorld` has to move in the same deploy window. Flag that explicitly.
 
 ## Commit messages drive releases
