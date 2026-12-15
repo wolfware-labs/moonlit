@@ -4,3 +4,5 @@ target/
 dist/
 .idea/
 .github/semantic-release/node_modules/
+lcov.info
+cobertura.xml
