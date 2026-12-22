@@ -1,10 +1,9 @@
 version: 2
 updates:
-  # The npm, cargo and github-actions entries wait 14 days before proposing a
-  # release, the same cooldown the house checks enforce on a bot's pull
-  # request; Dependabot's default is 3. Security updates bypass a cooldown.
-  # The docker entry has none: it gets no security updates, so a cooldown
-  # would only delay a base-image fix.
+  # Waiting 14 days for npm, Cargo and GitHub Actions gives maintainers time
+  # to find and pull a bad release before Dependabot proposes it.
+  # Security updates bypass the cooldown.
+  # Docker keeps the three-day default. A longer wait would delay base-image fixes.
 
   # Actions are pinned to commit SHAs, which only helps if something moves them.
   # Dependabot rewrites the SHA and its trailing version comment together.
