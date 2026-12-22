@@ -1,11 +1,18 @@
 version: 2
 updates:
+  # Waiting 14 days for npm, Cargo and GitHub Actions gives maintainers time
+  # to find and pull a bad release before Dependabot proposes it.
+  # Security updates bypass the cooldown.
+  # Docker keeps the three-day default. A longer wait would delay base-image fixes.
+
   # Actions are pinned to commit SHAs, which only helps if something moves them.
   # Dependabot rewrites the SHA and its trailing version comment together.
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 14
 
   # The Dockerfile's base image is pinned by digest; this moves the digest.
   - package-ecosystem: docker
@@ -17,6 +24,8 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 14
     groups:
       # These cannot move independently: wasmtime pins wasmparser and wit-parser
       # to an exact minor, so bumping one alone leaves two copies in the graph.
@@ -45,8 +54,19 @@ updates:
           - patch
 
   # The semantic-release toolchain runs with a push token, so it is locked in
-  # .github/semantic-release/package-lock.json and only moves through reviewed PRs.
+  # scripts/semantic-release/package-lock.json and only moves through reviewed PRs.
   - package-ecosystem: npm
-    directory: /.github/semantic-release
+    directory: /scripts/semantic-release
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 14
+    groups:
+      # Minor and patch bumps in one PR; each major gets its own PR, and with
+      # it its own run of release-toolchain.yml.
+      semantic-release-compatible:
+        patterns:
+          - "*"
+        update-types:
+          - minor
+          - patch
