@@ -16,10 +16,10 @@ tap = "wolfware-labs/homebrew-tap"
 npm-scope = "@moonlitbuild"
 npm-package = "cli"
 publish-jobs = ["homebrew", "./publish-npm", "./publish-choco", "./publish-docker"]
-# release.yml's host job is hand-edited to create the GitHub Release with
-# RELEASE_PAT instead of the built-in token (this repo's Actions integration is
-# denied release creation). Tell dist not to fail its CI-freshness check on that
-# manual edit. Re-review the edit if you ever run `dist generate`.
+# Hand edits to release.yml include its tag-only trigger and job timeouts,
+# which dist has no setting for. Tell dist not to fail its CI-freshness
+# check on those edits. Re-apply the edits marked NOTE there if you ever
+# run `dist generate`.
 allow-dirty = ["ci"]
 
 # dist 0.32.0 builds aarch64-apple-darwin on macos-14 by default. GitHub
