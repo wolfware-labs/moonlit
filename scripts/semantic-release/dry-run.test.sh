@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Check that a dry run leaves the caller's repository alone and rejects empty notes.
+# Check that a dry run leaves the caller's repository alone and checks the release notes.
 # Run scripts/semantic-release/dry-run.test.sh from the repository root.
 set -euo pipefail
 
@@ -15,13 +15,15 @@ fake_release() {
   cat > "$tmp/node_modules/.bin/semantic-release" <<EOF
 #!/usr/bin/env bash
 echo 'The next release version is 5.1.3'
+echo '${2-}'
 echo 'Release note for version 5.1.3:'
 echo '$1'
 EOF
   chmod +x "$tmp/node_modules/.bin/semantic-release"
 }
 
-fake_release '    * release toolchain dry run ([1234567](https://example.invalid))'
+bullet='    * release toolchain dry run ([1234567](https://example.invalid))'
+fake_release "$bullet"
 git clone -q --bare . "$tmp/origin.git"
 git clone -q "$tmp/origin.git" "$tmp/caller"
 head="$(git -C "$tmp/caller" rev-parse HEAD)"
@@ -36,10 +38,18 @@ GIT_DIR="$tmp/caller/.git" "$dry_run" "$tmp" > "$tmp/out" 2>&1 || status=$?
 [ "$status" -eq 0 ] || fail "dry run exited $status: $(cat "$tmp/out")"
 echo "ok  inherited GIT_DIR leaves the caller and origin unchanged"
 
+reject_notes() {
+  local reason="$1"
+  if "$dry_run" "$tmp" > "$tmp/out" 2>&1; then
+    fail "dry run passed with $reason"
+  fi
+  grep -qF 'dry-run: the release notes do not list the scratch commit' "$tmp/out" \
+    || fail "unexpected dry-run error: $(cat "$tmp/out")"
+  echo "ok  dry run rejects $reason"
+}
+
 fake_release ''
-if "$dry_run" "$tmp" > "$tmp/out" 2>&1; then
-  fail "dry run passed with empty release notes"
-fi
-grep -qF 'dry-run: the release notes do not list the scratch commit' "$tmp/out" \
-  || fail "unexpected dry-run error: $(cat "$tmp/out")"
-echo "ok  dry run rejects empty release notes"
+reject_notes 'empty release notes'
+
+fake_release '' "$bullet"
+reject_notes 'the scratch commit only before the release notes heading'
