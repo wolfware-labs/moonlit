@@ -11,6 +11,8 @@ set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 toolchain="$(cd "${1:-$here}" && pwd)"
+# Git hooks export GIT_DIR, which takes precedence over git -C.
+unset $(git rev-parse --local-env-vars)
 repo="$(git rev-parse --show-toplevel)"
 bin="$toolchain/node_modules/.bin/semantic-release"
 [ -x "$bin" ] || { echo "dry-run: $bin is missing; run npm ci first" >&2; exit 1; }
@@ -19,8 +21,7 @@ tmp="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/release-dry-run.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
 mkdir "$tmp/home"
 
-# A throwaway signing key, as the house rule asks, so the scratch commit is
-# signed like every other and never created with signing off.
+# Sign the scratch commit with a throwaway key.
 ssh-keygen -q -t ed25519 -N '' -C dry-run -f "$tmp/key"
 cat > "$tmp/gitconfig" <<CFG
 [user]
@@ -31,10 +32,6 @@ cat > "$tmp/gitconfig" <<CFG
 	format = ssh
 [commit]
 	gpgsign = true
-[tag]
-	gpgsign = true
-[protocol "file"]
-	allow = always
 CFG
 export GIT_CONFIG_GLOBAL="$tmp/gitconfig" GIT_CONFIG_NOSYSTEM=1
 

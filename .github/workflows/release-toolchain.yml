@@ -55,5 +55,7 @@ jobs:
         run: npm ci --ignore-scripts --prefix scripts/semantic-release
       - name: Audit the lock
         run: npm audit --package-lock-only --audit-level=low --prefix scripts/semantic-release
+      - name: Test the dry-run script
+        run: scripts/semantic-release/dry-run.test.sh
       - name: Dry run
         run: scripts/semantic-release/dry-run.sh
