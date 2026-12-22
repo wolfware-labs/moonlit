@@ -5,8 +5,8 @@
 #
 # Pushes one scratch `fix:` commit to a local bare copy of the checkout, so a
 # release is always due, and runs the locked semantic-release against it in a
-# clean environment. Fails unless it prints "The next release version is": a
-# dry run that decides "no release" never generated notes.
+# clean environment. Fails unless it prints "The next release version is"
+# and the release notes list the scratch commit.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -56,3 +56,5 @@ cat "$tmp/out.log"
 [ "$status" -eq 0 ] || { echo "dry-run: semantic-release exited $status" >&2; exit 1; }
 grep -q 'The next release version is' "$tmp/out.log" \
   || { echo "dry-run: no 'The next release version is' line; no release was due" >&2; exit 1; }
+grep -qF '* release toolchain dry run (' "$tmp/out.log" \
+  || { echo "dry-run: the release notes do not list the scratch commit" >&2; exit 1; }
