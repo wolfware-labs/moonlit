@@ -78,7 +78,7 @@ impl<T> MiddlewareResult<T> {
 impl<T: serde::Serialize> MiddlewareResult<T> {
   /// Convert to the WIT record. The typed output is serialized to a JSON
   /// object and spread into the `(key, json-text)` output list (the field
-  /// names become the map keys, so `steps.NAME.outputs.<field>` resolves). A
+  /// names become the map keys, so `$(output:<step>:<field>)` resolves). A
   /// non-object output or a serialization error degrades to a loud failure.
   #[must_use]
   pub fn into_wit(self) -> crate::bindings::MiddlewareResult {
