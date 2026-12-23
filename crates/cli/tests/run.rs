@@ -2,6 +2,7 @@
 mod isolated;
 
 use std::fs;
+use std::io::Write;
 use std::path::Path;
 
 use tempfile::tempdir;
@@ -31,6 +32,24 @@ fn successful_run_exits_zero() {
     .arg(dir.path().join("release.yml"))
     .assert()
     .success();
+}
+
+#[test]
+fn a_condition_of_the_wrong_shape_exits_two() {
+  let dir = tempdir().unwrap();
+  write_release(dir.path(), "log-and-output");
+  let file = dir.path().join("release.yml");
+  let mut release = fs::OpenOptions::new().append(true).open(&file).unwrap();
+  writeln!(release, "      condition: [false]").unwrap();
+
+  isolated::moonlit()
+    .args(["run", "--output", "plain", "-f"])
+    .arg(file)
+    .assert()
+    .code(2)
+    .stderr(predicates::str::contains(
+      "Key 'condition' expects an expression, but has a sequence.",
+    ));
 }
 
 #[test]

@@ -1,11 +1,31 @@
 use crate::pipeline::config::source::ConfigSource;
 use crate::pipeline::config::span::Span;
+use crate::pipeline::config::tree::NodeValue;
 #[cfg(feature = "runtime")]
 use crate::plugin::permissions::DeclaredPermission;
 #[cfg(feature = "runtime")]
 use crate::sanitize::display_safe;
 use miette::{Diagnostic, NamedSource, SourceSpan};
 use thiserror::Error;
+
+#[derive(Clone, Copy)]
+pub(super) enum Found {
+  Nothing,
+  Single,
+  Sequence,
+  Mapping,
+}
+
+impl From<&NodeValue> for Found {
+  fn from(value: &NodeValue) -> Self {
+    match value {
+      NodeValue::Null => Self::Nothing,
+      NodeValue::Scalar(_) => Self::Single,
+      NodeValue::Seq(_) => Self::Sequence,
+      NodeValue::Map(_) => Self::Mapping,
+    }
+  }
+}
 
 #[derive(Debug, Error, Diagnostic)]
 #[error("{message}")]
@@ -75,24 +95,30 @@ impl ConfigDiagnostic {
   }
 
   #[must_use]
-  pub fn expected_sequence(source: &ConfigSource, context: &str, span: Span) -> ConfigDiagnostic {
+  pub(super) fn wrong_shape(source: &ConfigSource, key: &str, expected: &str, found: Found, span: Span) -> ConfigDiagnostic {
+    let (description, label) = match found {
+      Found::Nothing => ("no value", "missing value".to_owned()),
+      Found::Single => ("a single value", format!("expected {expected}")),
+      Found::Sequence => ("a sequence", format!("expected {expected}")),
+      Found::Mapping => ("a mapping", format!("expected {expected}")),
+    };
     Self::make(
       source.name,
       source.yaml,
-      format!("Expected a sequence for {context}."),
+      format!("Key '{key}' expects {expected}, but has {description}."),
       Some(span),
-      "expected a sequence",
+      &label,
     )
   }
 
   #[must_use]
-  pub fn expected_string(source: &ConfigSource, context: &str, span: Span) -> ConfigDiagnostic {
+  pub(super) fn invalid_key(source: &ConfigSource, span: Span) -> ConfigDiagnostic {
     Self::make(
       source.name,
       source.yaml,
-      format!("Expected a string value in {context}."),
+      "A key in the release file must be text.".to_owned(),
       Some(span),
-      "expected a string",
+      "expected a text key",
     )
   }
 
@@ -239,17 +265,6 @@ impl ConfigDiagnostic {
       format!("Duplicate key '{key}'."),
       Some(span),
       "duplicate key",
-    )
-  }
-
-  #[must_use]
-  pub fn null_value(source: &ConfigSource, key: &str, expected: &str, span: Span) -> ConfigDiagnostic {
-    Self::make(
-      source.name,
-      source.yaml,
-      format!("Key '{key}' expects {expected}, but has no value."),
-      Some(span),
-      "missing value",
     )
   }
 
