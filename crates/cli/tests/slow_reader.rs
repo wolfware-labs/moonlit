@@ -14,9 +14,9 @@ use tempfile::TempDir;
 
 const LINES: usize = 20_000;
 
-fn run_of_a_logging_step() -> String {
+fn run_of_a_logging_step(lines: usize) -> String {
   format!(
-    "plugins:\n  - name: tp\n    url: {}\n    permissions:\n      network: [api.example.com]\nstages:\n  build:\n    - name: s1\n      run: tp.log-lines\n      config:\n        logLines: '{LINES}'\n",
+    "plugins:\n  - name: tp\n    url: {}\n    permissions:\n      network: [api.example.com]\nstages:\n  build:\n    - name: s1\n      run: tp.log-lines\n      config:\n        logLines: '{lines}'\n",
     fixture_url("test_plugin_logs.wasm")
   )
 }
@@ -66,7 +66,7 @@ fn every_line() -> Vec<String> {
 
 #[test]
 fn a_late_reader_gets_every_line_a_step_logs() {
-  let (events, code) = read_late(&run_of_a_logging_step(), &["run", "--output", "json"]);
+  let (events, code) = read_late(&run_of_a_logging_step(LINES), &["run", "--output", "json"]);
   assert_eq!(logged(&events).len(), LINES);
   assert_eq!(logged(&events), every_line());
   assert_eq!(code, Some(0));
@@ -86,7 +86,10 @@ fn a_late_reader_gets_every_line_a_dry_run_logs_while_it_loads() {
 
 #[test]
 fn a_late_reader_still_gets_the_end_of_a_run_that_timed_out() {
-  let (events, code) = read_late(&run_of_a_logging_step(), &["run", "--output", "json", "--step-timeout", "1s"]);
+  let (events, code) = read_late(
+    &run_of_a_logging_step(LINES),
+    &["run", "--output", "json", "--step-timeout", "1s"],
+  );
   let end: Vec<&str> = events
     .iter()
     .rev()
@@ -100,7 +103,28 @@ fn a_late_reader_still_gets_the_end_of_a_run_that_timed_out() {
 #[test]
 fn a_run_that_times_out_ends_though_nobody_reads() {
   for mode in ["json", "plain"] {
-    let (mut run, _dir) = start(&run_of_a_logging_step(), &["run", "--output", mode, "--step-timeout", "1s"]);
+    let (mut run, _dir) = start(
+      &run_of_a_logging_step(LINES),
+      &["run", "--output", mode, "--step-timeout", "1s"],
+    );
     assert_eq!(run.exit_code(), Some(4), "{mode}");
   }
+}
+
+#[cfg(unix)]
+#[test]
+fn one_ctrl_c_ends_a_finished_run_though_nobody_reads() {
+  let (mut run, _dir) = start(&run_of_a_logging_step(1500), &["run", "--output", "json"]);
+  run.wait_for_unread(run.stdout.as_ref().unwrap(), 1024);
+  // The queue holds all 1500 lines, so the step ends without a reader. Nothing outside the process shows that it did.
+  std::thread::sleep(Duration::from_secs(5));
+  isolated::interrupt(run.id());
+  assert_eq!(run.exit_code(), Some(0));
+
+  let stdout = run.stdout.take().unwrap();
+  let last = run.lines(stdout).last().unwrap();
+  assert!(
+    !last.contains("pipeline_finished"),
+    "the output was stuck until the end: {last}"
+  );
 }

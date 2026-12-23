@@ -67,6 +67,11 @@ async fn wait_for_reader(mut printed: watch::Receiver<()>, stopped: impl Future<
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::render::fixtures::header;
+  use crate::render::json::JsonRenderer;
+  use moonlit_engine::logging::LogLevel;
+  use moonlit_engine::pipeline::event_channel;
+  use moonlit_engine::plugin::host::HostEventSink;
   use std::future::{pending, ready};
   use tokio::time::{Instant, sleep};
 
@@ -101,5 +106,18 @@ mod tests {
   #[tokio::test(start_paused = true)]
   async fn a_cancel_during_the_wait_starts_the_limit() {
     assert_eq!(waited(3600, 1, sleep(Duration::from_secs(60))).await, (false, 65));
+  }
+
+  #[tokio::test]
+  async fn every_printed_event_counts_as_progress() {
+    let (sender, events) = event_channel();
+    let mut output = Output::start(Box::new(JsonRenderer::new(std::io::sink())), header(None, &[]), events);
+    for line in ["first", "second"] {
+      sender.log("s1", LogLevel::Info, line);
+      tokio::time::timeout(Duration::from_secs(30), output.printed.changed())
+        .await
+        .expect("the event counts as progress")
+        .expect("the printing thread still runs");
+    }
   }
 }

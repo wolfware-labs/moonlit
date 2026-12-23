@@ -74,6 +74,7 @@ fn interrupts() -> io::Result<tokio::signal::windows::CtrlC> {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use tokio::time::{Instant, timeout};
 
   #[test]
   fn first_interrupt_cancels_and_later_ones_abort() {
@@ -89,5 +90,23 @@ mod tests {
     let _notice = spawn_watcher(cancel.clone());
     tokio::task::yield_now().await;
     assert!(!cancel.is_cancelled());
+  }
+
+  async fn waited(notice: Notice) -> u64 {
+    let start = Instant::now();
+    timeout(Duration::from_secs(60), notice.printed())
+      .await
+      .expect("the wait has a limit");
+    start.elapsed().as_secs()
+  }
+
+  #[tokio::test(start_paused = true)]
+  async fn the_wait_for_the_cancel_line_ends_once_it_is_out_or_after_five_seconds() {
+    let (printed, notice) = oneshot::channel();
+    drop(printed);
+    assert_eq!(waited(Notice(notice)).await, 0);
+
+    let (_stuck, notice) = oneshot::channel();
+    assert_eq!(waited(Notice(notice)).await, 5);
   }
 }
