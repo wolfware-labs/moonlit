@@ -11,5 +11,10 @@ crate-type = ["cdylib"]
 [dependencies]
 wit-bindgen = "0.59.0"
 
+[features]
+# Adds the log-lines middleware and the logLines plugin setting the log delivery tests drive. The default build
+# stays the artifact the engine benchmarks load.
+log-lines = []
+
 [profile.release]
 opt-level = "s"

@@ -50,6 +50,8 @@ impl Guest for Component {
     }
 
     fn init(plugin_config: String) -> Result<(), String> {
+        #[cfg(feature = "log-lines")]
+        log_lines(&plugin_config);
         if let Some(program) = json_field(&plugin_config, "execOnInit") {
             try_exec(program);
         }
@@ -77,7 +79,7 @@ impl Guest for Component {
             input_schema,
             output_schema,
         };
-        vec![
+        let middlewares = vec![
             mw(
                 "log-and-output",
                 "logs + outputs",
@@ -99,7 +101,14 @@ impl Guest for Component {
                 None,
                 None,
             ),
-        ]
+        ];
+        #[cfg(feature = "log-lines")]
+        let middlewares = {
+            let mut all = middlewares;
+            all.push(mw("log-lines", "logs config logLines lines", None, None));
+            all
+        };
+        middlewares
     }
 
     fn execute(middleware: String, ctx: ReleaseContext, config: String) -> MiddlewareResult {
@@ -269,6 +278,16 @@ impl Guest for Component {
                 warnings: vec![],
                 output: vec![("k".to_string(), "not valid json".to_string())],
             },
+            #[cfg(feature = "log-lines")]
+            "log-lines" => {
+                log_lines(&config);
+                MiddlewareResult {
+                    successful: true,
+                    error_message: None,
+                    warnings: vec![],
+                    output: vec![],
+                }
+            }
             "boom" => panic!("boom: intentional guest panic to prove trap"),
             other => MiddlewareResult {
                 successful: false,
@@ -277,6 +296,17 @@ impl Guest for Component {
                 output: vec![],
             },
         }
+    }
+}
+
+/// Logs `line 0`, `line 1` and so on, as many as the config's `logLines` says, each in a host call of its own.
+#[cfg(feature = "log-lines")]
+fn log_lines(config: &str) {
+    let count: usize = json_field(config, "logLines")
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(0);
+    for n in 0..count {
+        host::log(LogLevel::Info, &format!("line {n}"));
     }
 }
 
