@@ -2,6 +2,26 @@
 
 All notable changes to the Moonlit CLI are documented here.
 
+## [6.0.0](https://github.com/wolfware-labs/moonlit/compare/moonlit-v5.1.2...moonlit-v6.0.0) (2026-12-23)
+
+### ⚠ BREAKING CHANGES
+
+* **config:** a release file that loaded with one of these now fails
+with exit code 2:
+- a list or a mapping as `condition`, `haltIf`, `filesystem` or a `name`
+- a `config`, `arguments` or `variables` that is not a mapping
+- a mapping, or a list item that is not text, in `network`, `exec` or
+  `env`
+- a `name`, `config`, `network`, `exec`, `env` or `filesystem` key with
+  no value
+- a stage, argument or variable named twice
+- a key that is not text in `arguments`, `variables`, `stages` or
+  `config`
+
+### Bug Fixes
+
+* **config:** refuse a release file field of the wrong shape ([#97](https://github.com/wolfware-labs/moonlit/issues/97)) ([5621860](https://github.com/wolfware-labs/moonlit/commit/56218604533135894489d73242d1eddc5ffffff2)), closes [#93](https://github.com/wolfware-labs/moonlit/issues/93)
+
 ## [5.1.2](https://github.com/wolfware-labs/moonlit/compare/moonlit-v5.1.1...moonlit-v5.1.2) (2026-12-14)
 
 ### Bug Fixes
