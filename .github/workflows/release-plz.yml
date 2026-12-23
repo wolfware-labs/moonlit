@@ -1,16 +1,21 @@
 # Versions and publishes the PDK crates to crates.io. The CLI is released by
 # release.yml instead.
+# main.yml calls this once CI has passed for the pushed commit.
 name: Release PDK crates
 
 on:
-  push:
-    branches: [main]
+  workflow_call:
+    secrets:
+      CARGO_REGISTRY_TOKEN:
+        description: Publishes the PDK crates to crates.io
+        required: true
 
 jobs:
   # Publish crates for versions that are not yet on crates.io (runs after a release PR merges).
   release-plz-release:
     name: release-plz release
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write
       pull-requests: read
@@ -38,6 +43,7 @@ jobs:
     name: release-plz PR
     needs: release-plz-release
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write
       pull-requests: write
