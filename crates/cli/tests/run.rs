@@ -78,6 +78,21 @@ fn a_json_error_carries_its_code() {
   }
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn a_json_error_that_cannot_be_written_keeps_its_exit_code() {
+  let dir = tempdir().unwrap();
+  let full = fs::OpenOptions::new().write(true).open("/dev/full").unwrap();
+  let (mut command, _dirs) = isolated::moonlit_process();
+  let status = command
+    .args(["run", "--output", "json", "-f"])
+    .arg(write_invalid_condition(dir.path()))
+    .stdout(full)
+    .status()
+    .unwrap();
+  assert_eq!(status.code(), Some(2));
+}
+
 #[test]
 fn failing_step_exits_four() {
   let dir = tempdir().unwrap();

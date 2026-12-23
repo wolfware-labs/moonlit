@@ -173,7 +173,7 @@ where
   E: miette::Diagnostic + Send + Sync + 'static,
 {
   if json {
-    error_line::write_json_error(std::io::stdout().lock(), &err, code, plugins).expect("write JSON error to stdout");
+    let _ = error_line::write_json_error(std::io::stdout().lock(), &err, code, plugins);
   } else {
     eprintln!("{:?}", miette::Report::new(err));
   }
