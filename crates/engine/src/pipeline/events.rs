@@ -4,7 +4,6 @@ use crate::logging::LogLevel;
 use crate::pipeline::model::PipelineEvent;
 use crate::plugin::host::HostEventSink;
 use std::pin::Pin;
-use std::sync::Arc;
 use tokio::sync::mpsc::error::TryRecvError;
 use tokio::sync::{mpsc, watch};
 
@@ -22,7 +21,7 @@ struct Queued {
 #[must_use]
 pub fn event_channel() -> (EventSender, EventReceiver) {
   let (queue, unread) = mpsc::unbounded_channel();
-  let backlog = Arc::new(watch::Sender::new(0));
+  let backlog = watch::Sender::new(0);
   let sender = EventSender {
     queue,
     backlog: backlog.clone(),
@@ -33,7 +32,7 @@ pub fn event_channel() -> (EventSender, EventReceiver) {
 #[derive(Clone)]
 pub struct EventSender {
   queue: mpsc::UnboundedSender<Queued>,
-  backlog: Arc<watch::Sender<usize>>,
+  backlog: watch::Sender<usize>,
 }
 
 impl EventSender {
@@ -87,7 +86,7 @@ impl HostEventSink for EventSender {
 
 pub struct EventReceiver {
   queue: mpsc::UnboundedReceiver<Queued>,
-  backlog: Arc<watch::Sender<usize>>,
+  backlog: watch::Sender<usize>,
 }
 
 impl EventReceiver {
