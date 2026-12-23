@@ -10,7 +10,7 @@ Pipelines are declared in YAML and executed by a `wasmtime` host that runs every
 as an isolated WebAssembly component. It has no ambient access to your network, filesystem,
 environment, or subprocesses unless the pipeline grants it.
 
-[![CI](https://github.com/wolfware-labs/moonlit/actions/workflows/ci.yml/badge.svg)](https://github.com/wolfware-labs/moonlit/actions/workflows/ci.yml)
+[![Main](https://github.com/wolfware-labs/moonlit/actions/workflows/main.yml/badge.svg)](https://github.com/wolfware-labs/moonlit/actions/workflows/main.yml)
 [![Coverage](https://img.shields.io/codecov/c/github/wolfware-labs/moonlit?logo=codecov&label=coverage)](https://codecov.io/gh/wolfware-labs/moonlit)
 [![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#license)
 

@@ -1,8 +1,8 @@
 name: CI
 
+# A push to main runs this through main.yml, which releases only when it passes.
 on:
-  push:
-    branches: [main]
+  workflow_call:
   pull_request:
     branches: [main]
 
@@ -14,6 +14,7 @@ jobs:
   check:
     name: fmt · clippy · test
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
     env:
@@ -65,6 +66,7 @@ jobs:
   test-os:
     name: test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -96,6 +98,7 @@ jobs:
   coverage:
     name: coverage
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     # OIDC rather than a stored CODECOV_TOKEN, so there is no secret to rotate.
     # Fork PRs cannot mint one, so the upload is best-effort there.
     permissions:
@@ -191,6 +194,7 @@ jobs:
   dist-plan:
     name: dist plan (release config)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:

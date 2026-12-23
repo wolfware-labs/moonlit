@@ -3,10 +3,14 @@ name: Version and tag CLI
 # Versions and tags the `moonlit` CLI from Conventional Commits, then tags
 # `moonlit-v<version>` to trigger release.yml. PDK-scoped commits are ignored;
 # those crates are versioned by release-plz.yml.
+# main.yml calls this once CI has passed for the pushed commit.
 
 on:
-  push:
-    branches: [main]
+  workflow_call:
+    secrets:
+      RELEASE_PAT:
+        description: Pushes the release commit and tag. See the checkout step.
+        required: false
 
 concurrency:
   group: semantic-release-cli
@@ -22,6 +26,7 @@ jobs:
     # tag push, which must reach the dist release workflow.
     if: ${{ !startsWith(github.event.head_commit.message, 'chore(release):') }}
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write
     steps:
@@ -53,10 +58,10 @@ jobs:
       - name: Install semantic-release
         # Locked install (no lifecycle scripts) so the code that runs with the
         # release token is exactly what package-lock.json records.
-        run: npm ci --ignore-scripts --prefix .github/semantic-release
+        run: npm ci --ignore-scripts --prefix scripts/semantic-release
       - name: Run semantic-release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         # Run from the repo root so .releaserc.json is picked up; the plugins
         # resolve from the locked install next to the binary.
-        run: .github/semantic-release/node_modules/.bin/semantic-release
+        run: scripts/semantic-release/node_modules/.bin/semantic-release

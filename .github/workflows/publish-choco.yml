@@ -25,6 +25,7 @@ on:
 jobs:
   chocolatey:
     runs-on: windows-latest
+    timeout-minutes: 15
     # Only for the `gh release edit` that appends a Chocolatey section to the
     # release notes; Chocolatey itself uses CHOCOLATEY_API_KEY.
     permissions:

@@ -50,8 +50,9 @@ If a PR changes the WIT package version, `PLUGIN_WORLD` in
 
 ## Commit messages drive releases
 
-On a push to `main`, semantic-release analyses the Conventional Commits since the
-last `moonlit-v*` tag. If none of them warrants a release it stops there.
+On a push to `main`, `main.yml` runs CI and then the releases, so a commit whose
+CI fails releases nothing. semantic-release analyzes the Conventional Commits
+since the last `moonlit-v*` tag. If none of them warrants a release it stops there.
 Otherwise it writes the new version and changelog and tags `moonlit-v<version>`.
 It publishes nothing itself.
 
@@ -93,6 +94,6 @@ moving one of them alone is wrong even when it builds.
 
 Third-party Actions are pinned to a commit SHA with the version in a trailing
 comment, and Dependabot moves both together. The local reusable workflows that
-`release.yml` calls (`./.github/workflows/publish-*.yml`) are referenced by
+`main.yml` and `release.yml` call (`./.github/workflows/*.yml`) are referenced by
 relative path and travel with the commit, so they are not pinned and are not a
 finding.
