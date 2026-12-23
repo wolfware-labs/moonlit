@@ -69,15 +69,18 @@ fn for_terminal(error: &anyhow::Error) -> anyhow::Error {
   anyhow::anyhow!(display_safe_text(&error.to_string()))
 }
 
-async fn read_plugin(bytes: &[u8]) -> anyhow::Result<(PluginMetadata, Vec<MiddlewareInfo>)> {
-  let engine = Engine::try_default()?;
-  let cfg = PluginInstanceConfig {
+fn introspection_config() -> PluginInstanceConfig {
+  PluginInstanceConfig {
     working_directory: std::env::temp_dir(),
     permissions: Permissions::deny(),
     config_view: serde_json::json!({}),
     env_snapshot: vec![],
-  };
-  let mut plugin_instance = Plugin::instantiate(&engine, bytes, cfg, Arc::new(NullSink)).await?;
+  }
+}
+
+async fn read_plugin(bytes: &[u8]) -> anyhow::Result<(PluginMetadata, Vec<MiddlewareInfo>)> {
+  let engine = Engine::try_default()?;
+  let mut plugin_instance = Plugin::instantiate(&engine, bytes, introspection_config(), Arc::new(NullSink)).await?;
   let meta = plugin_instance.describe().await?;
   // Nothing is granted here, so a plugin that tries an optional permission while it lists its middlewares is refused;
   // the instance has to know the declarations for that refusal to be a warning and not a failed probe.
@@ -89,6 +92,11 @@ async fn read_plugin(bytes: &[u8]) -> anyhow::Result<(PluginMetadata, Vec<Middle
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn plugin_introspection_grants_no_permissions() {
+    assert_eq!(introspection_config().permissions, Permissions::deny());
+  }
 
   #[test]
   fn an_introspection_error_is_escaped_for_the_terminal() {
