@@ -58,6 +58,10 @@ hex.workspace = true
 criterion.workspace = true
 
 [[bench]]
+name = "compat"
+harness = false
+
+[[bench]]
 name = "release_file"
 harness = false
 

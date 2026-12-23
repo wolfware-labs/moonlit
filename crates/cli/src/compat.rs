@@ -1,9 +1,7 @@
-use std::time::Duration;
-
 use moonlit_engine::pipeline::IncompatiblePlugin;
 use moonlit_engine::plugin::publish::PLUGIN_WORLD;
 use moonlit_engine::plugin::world::UNKNOWN_WORLD;
-use moonlit_engine::registry::{REGISTRY_TIMEOUT, RegistryClient, RegistryError, VerificationStatus, VersionRule};
+use moonlit_engine::registry::{RegistryClient, RegistryError, VerificationStatus, VersionRule};
 use semver::Version;
 
 use crate::display::display_safe;
@@ -30,14 +28,6 @@ pub enum Suggestion {
 
 /// Looks up, for each incompatible plugin, what the user can do about it; registry lookups happen only for `oci://` URLs.
 pub async fn suggestions(list: &[IncompatiblePlugin], offline: bool) -> Vec<(IncompatiblePlugin, Suggestion)> {
-  suggestions_within(list, offline, REGISTRY_TIMEOUT).await
-}
-
-async fn suggestions_within(
-  list: &[IncompatiblePlugin],
-  offline: bool,
-  timeout: Duration,
-) -> Vec<(IncompatiblePlugin, Suggestion)> {
   let mut answers: Vec<Option<Suggestion>> = vec![None; list.len()];
   let mut by_host: Vec<(String, Vec<(usize, RegistryRef)>)> = Vec::new();
   for (index, plugin) in list.iter().enumerate() {
@@ -59,7 +49,7 @@ async fn suggestions_within(
   for (host, group) in by_host {
     hosts.spawn(async move {
       let client = match RegistryClient::for_host(&host) {
-        Ok(client) => client.with_timeout(timeout),
+        Ok(client) => client,
         Err(error) => {
           return group.into_iter().map(|(index, _)| (index, failed(&error, &host))).collect();
         }
