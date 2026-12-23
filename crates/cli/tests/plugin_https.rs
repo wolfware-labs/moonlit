@@ -120,7 +120,11 @@ fn says_why_https_fails_on_a_machine_without_authorities() {
 fn plain_http_works_on_a_machine_without_authorities() {
   let listener = TcpListener::bind("127.0.0.1:0").unwrap();
   let port = listener.local_addr().unwrap().port();
-  let server = std::thread::spawn(move || answer(listener.accept().unwrap().0));
+  std::thread::spawn(move || {
+    for stream in listener.incoming() {
+      // Another program on the machine may connect too, so its connection must not end the server.
+      _ = answer(stream.unwrap());
+    }
+  });
   get("http", port, Some("")).success();
-  server.join().unwrap().unwrap();
 }
