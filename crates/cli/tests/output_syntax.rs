@@ -128,3 +128,34 @@ fn documented_output_expressions_read_the_output() {
   readers.retain(|(name, ..)| !ran.contains(name));
   assert!(readers.is_empty(), "these do not read the output: {readers:#?}");
 }
+
+#[test]
+fn each_form_reads_the_step_names_the_readme_gives_it() {
+  let names = [
+    "my_Step2",
+    "my-step",
+    "two words",
+    "build.image",
+    "1st",
+    "package",
+    "a:b",
+    "a)b",
+  ];
+  let mut steps = String::new();
+  for name in names {
+    steps += &publisher(name, "hi");
+    steps += &reader(&format!("placeholder {name}"), &format!("$(output:{name}:label)"));
+    steps += &reader(&format!("dotted {name}"), &format!("output.{name}.label"));
+  }
+
+  let ran = steps_that_ran(&steps);
+  let read_by = |form: &str| -> Vec<_> {
+    let read = |name: &&str| ran.contains(&format!("{form} {name}"));
+    names.into_iter().filter(read).collect()
+  };
+  assert_eq!(read_by("dotted"), ["my_Step2"]);
+  assert_eq!(
+    read_by("placeholder"),
+    ["my_Step2", "my-step", "two words", "build.image", "1st", "package"]
+  );
+}
