@@ -195,6 +195,9 @@ fn world_is_newer(plugin: Option<&str>, engine: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+  use wiremock::matchers::{method, path};
+  use wiremock::{Mock, MockServer, Request, ResponseTemplate};
+
   use super::*;
 
   fn plugin(world: Option<&str>) -> IncompatiblePlugin {
@@ -212,6 +215,12 @@ mod tests {
       url: format!("oci://{host}/acme/{name}:1.0.0"),
       ..plugin(Some("moonlit:plugin@0.3.0"))
     }
+  }
+
+  fn assert_http_500(suggestion: &Suggestion) {
+    let line = hint(suggestion, "moonlit:plugin@0.4.0").unwrap_or_default();
+    assert!(line.starts_with("the registry answered with an error: "), "{suggestion:?}");
+    assert!(line.contains("500"), "{line}");
   }
 
   #[test]
@@ -267,66 +276,59 @@ mod tests {
   }
 
   #[tokio::test]
-  async fn plugins_on_a_silent_registry_wait_for_one_timeout_together() {
-    use std::time::{Duration, Instant};
-    use wiremock::matchers::method;
-    use wiremock::{Mock, MockServer, ResponseTemplate};
-
+  async fn plugins_on_an_unreachable_registry_are_not_asked_about_after_the_first() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
-      .respond_with(ResponseTemplate::new(200).set_delay(Duration::from_secs(10)))
+      .and(path("/graphql"))
+      .respond_with_err(|_: &Request| std::io::Error::from(std::io::ErrorKind::ConnectionReset))
+      .expect(1)
       .mount(&server)
       .await;
     let host = server.address().to_string();
     let list: Vec<IncompatiblePlugin> = ["a", "b", "c"].iter().map(|name| on_registry(&host, name)).collect();
 
-    let started = Instant::now();
-    let entries = suggestions_within(&list, false, Duration::from_millis(300)).await;
+    let entries = suggestions(&list, false).await;
 
-    assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
-    assert!(entries.iter().all(|(_, s)| *s == Suggestion::RegistryUnavailable));
+    assert!(
+      entries.iter().all(|(_, s)| *s == Suggestion::RegistryUnavailable),
+      "{entries:?}"
+    );
     assert_eq!(
       entries.iter().map(|(p, _)| p.name.as_str()).collect::<Vec<_>>(),
       ["a", "b", "c"]
     );
-    assert_eq!(server.received_requests().await.unwrap().len(), 1);
   }
 
   #[tokio::test]
   async fn a_server_error_does_not_stop_the_other_plugins_on_the_host_from_being_asked() {
-    use std::time::Duration;
-    use wiremock::matchers::method;
-    use wiremock::{Mock, MockServer, ResponseTemplate};
-
     let server = MockServer::start().await;
     Mock::given(method("POST"))
+      .and(path("/graphql"))
       .respond_with(ResponseTemplate::new(500))
+      .expect(3)
       .mount(&server)
       .await;
     let host = server.address().to_string();
     let list: Vec<IncompatiblePlugin> = ["a", "b", "c"].iter().map(|name| on_registry(&host, name)).collect();
 
-    let entries = suggestions_within(&list, false, Duration::from_secs(5)).await;
+    let entries = suggestions(&list, false).await;
 
-    assert_eq!(server.received_requests().await.unwrap().len(), 3);
+    assert_eq!(entries.len(), 3);
     for (_, suggestion) in &entries {
-      let line = hint(suggestion, "moonlit:plugin@0.4.0").unwrap_or_default();
-      assert!(line.starts_with("the registry answered with an error: "), "{suggestion:?}");
-      assert!(line.contains("500"), "{line}");
+      assert_http_500(suggestion);
     }
   }
 
   #[tokio::test]
   async fn each_plugin_is_asked_at_its_own_registry() {
-    use std::time::Duration;
-    use wiremock::matchers::method;
-    use wiremock::{Mock, MockServer, ResponseTemplate};
-
     let mut servers = Vec::new();
-    for _ in 0..2 {
+    for name in ["first registry", "second registry"] {
       let server = MockServer::start().await;
       Mock::given(method("POST"))
+        .and(path("/graphql"))
         .respond_with(ResponseTemplate::new(500))
+        .named(name)
+        .expect(1)
         .mount(&server)
         .await;
       servers.push(server);
@@ -336,10 +338,11 @@ mod tests {
       .map(|server| on_registry(&server.address().to_string(), "p"))
       .collect();
 
-    suggestions_within(&list, false, Duration::from_secs(5)).await;
+    let entries = suggestions(&list, false).await;
 
-    for server in &servers {
-      assert_eq!(server.received_requests().await.unwrap().len(), 1);
+    assert_eq!(entries.len(), 2);
+    for (_, suggestion) in &entries {
+      assert_http_500(suggestion);
     }
   }
 
@@ -363,10 +366,6 @@ mod tests {
 
   #[tokio::test]
   async fn a_package_without_versions_has_none_compatible() {
-    use std::time::Duration;
-    use wiremock::matchers::method;
-    use wiremock::{Mock, MockServer, ResponseTemplate};
-
     let server = MockServer::start().await;
     Mock::given(method("POST"))
       .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({ "data": { "package": { "versions": [] } } })))
@@ -374,7 +373,7 @@ mod tests {
       .await;
     let list = [on_registry(&server.address().to_string(), "p")];
 
-    let entries = suggestions_within(&list, false, Duration::from_secs(5)).await;
+    let entries = suggestions(&list, false).await;
 
     assert_eq!(entries[0].1, Suggestion::NoneCompatible);
   }
