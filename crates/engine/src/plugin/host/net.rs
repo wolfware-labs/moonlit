@@ -119,9 +119,10 @@ mod tests {
     }
 
     let https = tls_config(Some(&Scheme::HTTPS));
-    match MACHINE_TRUST.as_ref() {
-      Ok(expected) => assert!(Arc::ptr_eq(&https.unwrap(), expected)),
-      Err(_) => assert!(https.is_err()),
-    }
+    assert_eq!(
+      https.as_ref().ok().map(Arc::as_ptr),
+      MACHINE_TRUST.as_ref().ok().map(Arc::as_ptr),
+      "HTTPS must use MACHINE_TRUST or fail if it could not be loaded"
+    );
   }
 }
