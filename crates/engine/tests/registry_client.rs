@@ -1,4 +1,4 @@
-use moonlit_engine::registry::{RegistryClient, RegistryError, VerificationStatus, VersionRule};
+use moonlit_engine::registry::{REGISTRY_TIMEOUT, RegistryClient, RegistryError, VerificationStatus, VersionRule};
 use serde_json::{Value, json};
 use wiremock::matchers::{body_string_contains, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -359,6 +359,19 @@ async fn a_registry_that_does_not_answer_in_time_is_unreachable() {
   let err = client.search("x", 5).await.unwrap_err();
 
   assert!(matches!(err, RegistryError::Unreachable(_)), "{err:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_silent_registry_is_unreachable_after_the_default_timeout() {
+  let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+  let client = RegistryClient::for_host(&silent.local_addr().unwrap().to_string()).expect("loopback");
+  let started = tokio::time::Instant::now();
+
+  let result = tokio::time::timeout(std::time::Duration::from_secs(60), client.search("x", 5)).await;
+
+  let err = result.expect("the lookup ends before the guard").unwrap_err();
+  assert!(matches!(err, RegistryError::Unreachable(_)), "{err:?}");
+  assert_eq!(started.elapsed().as_secs(), REGISTRY_TIMEOUT.as_secs());
 }
 
 #[test]

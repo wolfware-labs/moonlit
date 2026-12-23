@@ -126,13 +126,16 @@ mod tests {
     use std::io::{Read, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
-    let (release, held) = std::sync::mpsc::channel::<()>();
-    let server = std::thread::spawn(move || {
-      let (mut stream, _) = listener.accept().unwrap();
-      let mut buf = [0u8; 1024];
-      let _ = stream.read(&mut buf);
-      stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n").unwrap();
-      let _ = held.recv();
+    std::thread::spawn(move || {
+      for mut stream in listener.incoming().map_while(Result::ok) {
+        std::thread::spawn(move || {
+          let mut buf = [0u8; 1024];
+          let _ = stream.read(&mut buf);
+          let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n");
+          // Hold the connection open until the client drops it.
+          let _ = std::io::copy(&mut stream, &mut std::io::sink());
+        });
+      }
     });
     let client = reqwest::Client::builder().timeout(Duration::from_secs(60)).build().unwrap();
     let response = client.get(format!("http://{addr}/")).send().await.unwrap();
@@ -142,7 +145,5 @@ mod tests {
     assert!(err.is_timeout() && !err.is_connect() && !err.is_request());
     let mapped = OciClient::map_oci_error(&OciDistributionError::RequestError(err));
     assert!(matches!(mapped, ResolveError::Network(_)), "got: {mapped:?}");
-    drop(release);
-    server.join().unwrap();
   }
 }

@@ -565,7 +565,7 @@ mod tests {
     let _client = OciClient::for_registry("registry.moonlit.rs");
   }
 
-  #[tokio::test]
+  #[tokio::test(start_paused = true)]
   async fn a_registry_that_accepts_and_never_answers_is_a_network_error() {
     let (addr, held) = silent_server().await;
     let host = addr.to_string();

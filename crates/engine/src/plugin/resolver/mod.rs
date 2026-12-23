@@ -28,8 +28,8 @@ pub async fn resolve(
 pub(crate) mod tests {
   use std::time::Duration;
 
-  /// Ends a test whose code never returns. It proves nothing about time, so it is far above what a loaded machine needs.
-  pub(crate) const HANG_GUARD: Duration = Duration::from_secs(60);
+  /// Limit on the paused clock for a lookup given short timeouts: below the production ones, so ignoring the short ones fails.
+  pub(crate) const HANG_GUARD: Duration = Duration::from_secs(5);
 
   /// A loopback server that accepts connections and never answers; abort the handle to close them.
   pub(crate) async fn silent_server() -> (std::net::SocketAddr, tokio::task::JoinHandle<()>) {

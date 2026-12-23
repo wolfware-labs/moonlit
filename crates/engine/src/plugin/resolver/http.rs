@@ -135,7 +135,7 @@ mod tests {
   use crate::cache::SystemClock;
   use crate::plugin::resolver::tests::{HANG_GUARD, silent_server};
 
-  #[tokio::test]
+  #[tokio::test(start_paused = true)]
   async fn a_server_that_accepts_and_never_answers_is_a_network_error() {
     let (addr, held) = silent_server().await;
     let url = format!("http://{addr}/plugin.wasm");
