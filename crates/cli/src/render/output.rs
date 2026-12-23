@@ -36,7 +36,7 @@ impl Output {
     Self { report, printed }
   }
 
-  /// Prints `report` after the last event. Returns false if the reader stalls for [`READER_GRACE`]
+  /// Prints `report` after the last event. Returns false if the reader stalls for five seconds
   /// after `stopped` resolves. In that case the reader loses any remaining output.
   pub async fn finish(self, report: Option<Report>, stopped: impl Future<Output = ()>) -> bool {
     let Self { report: last, printed } = self;
