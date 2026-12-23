@@ -37,6 +37,10 @@ fn parse_release_config(c: &mut Criterion) {
   c.bench_function("parse_release_config", |b| {
     b.iter(|| parse_config(black_box(RELEASE_YML), "release.yml").expect("valid release.yml"));
   });
+  let invalid = RELEASE_YML.replacen("condition:", "condition: [false] #", 1);
+  c.bench_function("parse_release_config_wrong_shape", |b| {
+    b.iter(|| parse_config(black_box(&invalid), "release.yml").expect_err("condition must be an expression"));
+  });
 }
 
 fn load_plugin(c: &mut Criterion) {

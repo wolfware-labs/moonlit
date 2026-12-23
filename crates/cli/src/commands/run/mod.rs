@@ -1,3 +1,5 @@
+mod error_line;
+
 use crate::cli::{OutputMode, RunArgs};
 use crate::manifest::resolve_manifest_path;
 use crate::render::{Header, Renderer};
@@ -171,11 +173,7 @@ where
   E: miette::Diagnostic + Send + Sync + 'static,
 {
   if json {
-    let mut obj = serde_json::json!({ "type": "error", "message": err.to_string(), "exit_code": code });
-    if let Some(plugins) = plugins {
-      obj["plugins"] = plugins;
-    }
-    println!("{obj}");
+    let _ = error_line::write_json_error(std::io::stdout().lock(), &err, code, plugins);
   } else {
     eprintln!("{:?}", miette::Report::new(err));
   }

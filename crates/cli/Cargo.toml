@@ -65,6 +65,10 @@ harness = false
 name = "release_file"
 harness = false
 
+[[bench]]
+name = "error_line"
+harness = false
+
 [target.'cfg(unix)'.dev-dependencies]
 libc = "0.2"
 
