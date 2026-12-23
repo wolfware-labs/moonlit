@@ -481,6 +481,17 @@ mod tests {
   }
 
   #[test]
+  fn a_permission_that_is_not_listed_stays_denied() {
+    let yaml = plugin_yaml("    permissions:\n      network: [api.example.com]\n");
+    let permissions = parse(&yaml).plugins.value[0].permissions.clone().expect("permissions");
+
+    assert_eq!(permissions.network, ["api.example.com"]);
+    assert!(permissions.exec.is_empty());
+    assert!(permissions.env.is_empty());
+    assert_eq!(permissions.filesystem, FilesystemAccess::None);
+  }
+
+  #[test]
   fn filesystem_accepts_every_spelling() {
     for (raw, expected) in [
       ("none", FilesystemAccess::None),
@@ -816,7 +827,7 @@ mod tests {
 
   #[test]
   fn a_key_that_is_not_text_is_refused() {
-    let cases = [
+    let list_keys = [
       with_plugins_and_stages("? [a]\n: b\n"),
       plugin_yaml("    ? [a]\n    : b\n"),
       plugin_yaml("    permissions:\n      ? [a]\n      : b\n"),
@@ -826,12 +837,17 @@ mod tests {
       format!("{PLUGINS}stages:\n  ? [a]\n  : - run: tp.go\n"),
       plugin_yaml("    config:\n      ? [a]\n      : b\n"),
       step_yaml("      config:\n        nested:\n          ? [a]\n          : b\n"),
+    ]
+    .map(|yaml| (yaml, "[a]"));
+    let other_keys = [
+      (with_plugins_and_stages("~: b\n"), "~"),
+      (with_plugins_and_stages("? {a: b}\n: c\n"), "{a: b}"),
     ];
-    for yaml in &cases {
+    for (yaml, key) in list_keys.iter().chain(&other_keys) {
       let diagnostic = error(yaml);
       assert_eq!(diagnostic.message(), "A key in the release file must be text.", "{yaml}");
       assert_eq!(label(&diagnostic), "expected a text key");
-      assert_eq!(underlined(yaml, &diagnostic), "[a]");
+      assert_eq!(underlined(yaml, &diagnostic), *key, "{yaml}");
     }
   }
 
