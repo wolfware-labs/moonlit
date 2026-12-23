@@ -5,7 +5,6 @@
 #[path = "support/isolated.rs"]
 mod isolated;
 
-use std::fmt::Write as _;
 use std::fs;
 
 const KIT_DOCS: [(&str, &str); 3] = [
@@ -58,6 +57,43 @@ fn scaffolded_lib() -> String {
   fs::read_to_string(dir.path().join("demo/src/lib.rs")).unwrap()
 }
 
+/// Runs `steps` with the sample plugin and returns the names of those that were not skipped.
+fn steps_that_ran(steps: &str) -> Vec<String> {
+  let dir = tempfile::tempdir().unwrap();
+  fs::copy(
+    concat!(env!("CARGO_MANIFEST_DIR"), "/../engine/tests/fixtures/pdk_sample.wasm"),
+    dir.path().join("pdk_sample.wasm"),
+  )
+  .unwrap();
+  let release = format!("name: docs\nplugins:\n  - name: sample\n    url: file://pdk_sample.wasm\nstages:\n  docs:\n{steps}");
+  fs::write(dir.path().join("release.yml"), release).unwrap();
+  let run = isolated::moonlit()
+    .current_dir(dir.path())
+    .args(["run", "--output", "json"])
+    .assert()
+    .success();
+
+  let stdout = String::from_utf8(run.get_output().stdout.clone()).unwrap();
+  println!("{stdout}");
+  stdout
+    .lines()
+    .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+    // A skipped step finishes too, so only `skipped: false` shows that the condition held.
+    .filter(|event| event["type"] == "step_finished" && event["result"]["skipped"] == false)
+    .map(|event| event["step"].as_str().unwrap().to_string())
+    .collect()
+}
+
+/// A step that publishes `label`, which `echo` copies from its config.
+fn publisher(name: &str, label: &str) -> String {
+  format!("    - name: \"{name}\"\n      run: sample.echo\n      config:\n        label: \"{label}\"\n")
+}
+
+/// A step that runs only when `expression` reads the label `hi`.
+fn reader(name: &str, expression: &str) -> String {
+  format!("    - name: \"{name}\"\n      run: sample.echo\n      condition: \"{expression} == 'hi'\"\n")
+}
+
 #[test]
 fn documented_output_expressions_read_the_output() {
   let scaffold = scaffolded_lib();
@@ -68,47 +104,27 @@ fn documented_output_expressions_read_the_output() {
     documented.extend(expressions.into_iter().map(|expression| (source, expression)));
   }
 
-  // `echo` publishes its `label` input, which stands in for the field each text names.
-  let mut release = String::from(
-    "name: docs\nplugins:\n  - name: sample\n    url: file://pdk_sample.wasm\nstages:\n  docs:\n    - name: first\n      run: sample.echo\n      config:\n        label: hi\n",
-  );
-  for (index, (_, expression)) in documented.iter().enumerate() {
+  // The published `label` stands in for the field each text names.
+  let mut steps = publisher("first", "hi");
+  let mut readers = Vec::new();
+  for (index, (source, expression)) in documented.iter().enumerate() {
     let real = expression
       .replace("<step>", "first")
       .replace("<field>", "label")
       .replace("greeting", "label");
-    write!(
-      release,
-      "    - name: reader-{index}\n      run: sample.echo\n      condition: \"{real} == 'hi'\"\n"
-    )
-    .unwrap();
+    let name = format!("condition-{index}");
+    steps += &reader(&name, &real);
+    readers.push((name, source, expression));
+    // Only `$(...)` is replaced in a step's config.
+    if real.starts_with("$(") {
+      let name = format!("config-{index}");
+      steps += &publisher(&format!("copy-{index}"), &real);
+      steps += &reader(&name, &format!("$(output:copy-{index}:label)"));
+      readers.push((name, source, expression));
+    }
   }
 
-  let dir = tempfile::tempdir().unwrap();
-  fs::copy(
-    concat!(env!("CARGO_MANIFEST_DIR"), "/../engine/tests/fixtures/pdk_sample.wasm"),
-    dir.path().join("pdk_sample.wasm"),
-  )
-  .unwrap();
-  fs::write(dir.path().join("release.yml"), release).unwrap();
-  let run = isolated::moonlit()
-    .current_dir(dir.path())
-    .args(["run", "--output", "json"])
-    .assert()
-    .success();
-
-  let stdout = String::from_utf8(run.get_output().stdout.clone()).unwrap();
-  let events: Vec<serde_json::Value> = stdout.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
-  let unread: Vec<_> = documented
-    .iter()
-    .enumerate()
-    .filter(|(index, _)| {
-      // A skipped step finishes too, so only `skipped: false` shows that the condition held.
-      !events.iter().any(|event| {
-        event["type"] == "step_finished" && event["step"] == format!("reader-{index}") && event["result"]["skipped"] == false
-      })
-    })
-    .map(|(_, documented)| documented)
-    .collect();
-  assert!(unread.is_empty(), "these do not read the output: {unread:#?}\n{stdout}");
+  let ran = steps_that_ran(&steps);
+  readers.retain(|(name, ..)| !ran.contains(name));
+  assert!(readers.is_empty(), "these do not read the output: {readers:#?}");
 }
