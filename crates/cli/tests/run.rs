@@ -2,7 +2,8 @@
 mod isolated;
 
 use std::fs;
-use std::path::Path;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 
 use tempfile::tempdir;
 
@@ -31,6 +32,65 @@ fn successful_run_exits_zero() {
     .arg(dir.path().join("release.yml"))
     .assert()
     .success();
+}
+
+fn write_invalid_condition(dir: &Path) -> PathBuf {
+  write_release(dir, "log-and-output");
+  let file = dir.join("release.yml");
+  let mut release = fs::OpenOptions::new().append(true).open(&file).unwrap();
+  writeln!(release, "      condition: [false]").unwrap();
+  file
+}
+
+#[test]
+fn a_condition_of_the_wrong_shape_exits_two() {
+  let dir = tempdir().unwrap();
+  isolated::moonlit()
+    .args(["run", "--output", "plain", "-f"])
+    .arg(write_invalid_condition(dir.path()))
+    .assert()
+    .code(2)
+    .stderr(predicates::str::contains(
+      "Key 'condition' expects an expression, but has a sequence.",
+    ));
+}
+
+#[test]
+fn a_json_error_carries_its_code() {
+  let dir = tempdir().unwrap();
+  for (file, code) in [
+    (write_invalid_condition(dir.path()), "moonlit::config::wrong_shape"),
+    (dir.path().join("missing.yml"), "moonlit::pipeline::manifest"),
+  ] {
+    let output = isolated::moonlit()
+      .args(["run", "--output", "json", "-f"])
+      .arg(file)
+      .assert()
+      .code(2);
+    let stdout = std::str::from_utf8(&output.get_output().stdout).unwrap();
+    let error = stdout
+      .lines()
+      .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+      .find(|event| event["type"] == "error")
+      .expect("JSON error line");
+    assert_eq!(error["exit_code"], 2);
+    assert_eq!(error["code"], code);
+  }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_json_error_that_cannot_be_written_keeps_its_exit_code() {
+  let dir = tempdir().unwrap();
+  let full = fs::OpenOptions::new().write(true).open("/dev/full").unwrap();
+  let (mut command, _dirs) = isolated::moonlit_process();
+  let status = command
+    .args(["run", "--output", "json", "-f"])
+    .arg(write_invalid_condition(dir.path()))
+    .stdout(full)
+    .status()
+    .unwrap();
+  assert_eq!(status.code(), Some(2));
 }
 
 #[test]

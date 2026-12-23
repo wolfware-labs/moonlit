@@ -1,10 +1,10 @@
-use crate::pipeline::config::model::{ConfigValue, PluginDeclaration, PluginUrl, Run, Stage, Step};
+use crate::pipeline::config::fields::{Field, fields};
+use crate::pipeline::config::model::{PluginDeclaration, PluginUrl, Run, Stage, Step};
 use crate::pipeline::config::source::ConfigSource;
 use crate::pipeline::config::span::{Span, Spanned};
 use crate::pipeline::config::tree::{Node, NodeValue};
 use crate::pipeline::config::{ConfigDiagnostic, ConfigMap, FilesystemAccess, Permissions, PipelineConfig, tree};
 use indexmap::IndexMap;
-use std::rc::Rc;
 
 pub fn parse_config(yaml: &str, source_name: &str) -> Result<PipelineConfig, ConfigDiagnostic> {
   let config = parse_config_unvalidated(yaml, source_name)?;
@@ -21,15 +21,22 @@ pub fn parse_config_unvalidated(yaml: &str, source_name: &str) -> Result<Pipelin
 }
 
 fn convert(root: &Node, src: &ConfigSource) -> Result<PipelineConfig, ConfigDiagnostic> {
-  match &root.value {
-    NodeValue::Null => Ok(create_empty(root.span)),
-    NodeValue::Map(entries) => convert_root(entries, root.span, src),
-    _ => Err(ConfigDiagnostic::expected_mapping(
-      src,
-      "the release configuration",
-      root.span,
-    )),
+  let mut config = create_empty(root.span);
+  if matches!(root.value, NodeValue::Null) {
+    return Ok(config);
   }
+
+  for field in fields(root, "the release configuration", src)? {
+    match field.key {
+      "name" => field.text("a name", src)?.clone_into(&mut config.name),
+      "arguments" => config.arguments = string_map(&field, src)?,
+      "variables" => config.variables = string_map(&field, src)?,
+      "plugins" => config.plugins = convert_plugins(&field, src)?,
+      "stages" => config.stages = convert_stages(&field, src)?,
+      other => return Err(ConfigDiagnostic::unknown_key(src, other, "configuration", field.key_span)),
+    }
+  }
+  Ok(config)
 }
 
 #[must_use]
@@ -71,177 +78,52 @@ fn create_empty(span: Span) -> PipelineConfig {
   }
 }
 
-fn convert_root(
-  entries: &[(Rc<Node>, Rc<Node>)],
-  root_span: Span,
-  src: &ConfigSource,
-) -> Result<PipelineConfig, ConfigDiagnostic> {
-  let mut name: Option<String> = None;
-  let mut arguments: Option<IndexMap<String, String>> = None;
-  let mut variables: Option<IndexMap<String, String>> = None;
-  let mut plugins: Option<Spanned<Vec<PluginDeclaration>>> = None;
-  let mut stages: Option<Spanned<Vec<Stage>>> = None;
-
-  let mut seen: Vec<&str> = Vec::new();
-  for (key, value) in entries {
-    if let Some(k) = schema_key(key) {
-      if seen.contains(&k) {
-        return Err(ConfigDiagnostic::duplicate_key(src, k, key.span));
-      }
-      seen.push(k);
-    }
-    match schema_key(key) {
-      Some("name") => name = Some(scalar_string(value).unwrap_or_default()),
-      Some("arguments") => {
-        if matches!(value.value, NodeValue::Null) {
-          return Err(ConfigDiagnostic::null_value(src, "arguments", "a mapping", value.span));
-        }
-        arguments = Some(string_map(value, "arguments", src)?);
-      }
-      Some("variables") => {
-        if matches!(value.value, NodeValue::Null) {
-          return Err(ConfigDiagnostic::null_value(src, "variables", "a mapping", value.span));
-        }
-        variables = Some(string_map(value, "variables", src)?);
-      }
-      Some("plugins") => {
-        if matches!(value.value, NodeValue::Null) {
-          return Err(ConfigDiagnostic::null_value(
-            src,
-            "plugins",
-            "a sequence of plugins",
-            value.span,
-          ));
-        }
-        plugins = Some(convert_plugins(value, src)?);
-      }
-      Some("stages") => {
-        if matches!(value.value, NodeValue::Null) {
-          return Err(ConfigDiagnostic::null_value(src, "stages", "a mapping of stages", value.span));
-        }
-        stages = Some(convert_stages(value, src)?);
-      }
-      other => {
-        return Err(ConfigDiagnostic::unknown_key(
-          src,
-          other.unwrap_or_default(),
-          "configuration",
-          key.span,
-        ));
-      }
-    }
-  }
-
-  Ok(PipelineConfig {
-    name: name.unwrap_or_default(),
-    arguments: arguments.unwrap_or_default(),
-    variables: variables.unwrap_or_default(),
-    plugins: plugins.unwrap_or_else(|| Spanned::new(Vec::new(), root_span)),
-    stages: stages.unwrap_or_else(|| Spanned::new(Vec::new(), root_span)),
-  })
-}
-
-#[must_use]
-fn schema_key(key: &Node) -> Option<&str> {
-  match &key.value {
-    NodeValue::Scalar(raw) => Some(raw.as_str()),
-    _ => None,
-  }
-}
-
-#[must_use]
-fn raw_key(key: &Node) -> Option<&str> {
-  match &key.value {
-    NodeValue::Scalar(raw) => Some(raw.as_str()),
-    _ => None,
-  }
-}
-
-#[must_use]
-fn scalar_string(node: &Node) -> Option<String> {
-  match &node.value {
-    NodeValue::Scalar(raw) => Some(raw.clone()),
-    _ => None,
-  }
-}
-
-fn string_map(node: &Node, context: &str, src: &ConfigSource) -> Result<IndexMap<String, String>, ConfigDiagnostic> {
+fn string_map(field: &Field, src: &ConfigSource) -> Result<IndexMap<String, String>, ConfigDiagnostic> {
   let mut out = IndexMap::new();
-  if let NodeValue::Map(entries) = &node.value {
-    for (key, value) in entries {
-      let Some(k) = raw_key(key) else { continue };
-      match &value.value {
-        NodeValue::Null => {} // filtered
-        NodeValue::Scalar(raw) => {
-          out.insert(k.to_string(), raw.clone());
-        }
-        _ => return Err(ConfigDiagnostic::expected_string(src, context, value.span)),
-      }
+  for entry in field.mapping("a mapping", src)? {
+    if !matches!(entry.value.value, NodeValue::Null) {
+      out.insert(entry.key.to_owned(), entry.text("a string", src)?.to_owned());
     }
   }
   Ok(out)
 }
 
-fn convert_plugins(node: &Node, src: &ConfigSource) -> Result<Spanned<Vec<PluginDeclaration>>, ConfigDiagnostic> {
-  let mut plugins = Vec::new();
-  if let NodeValue::Seq(items) = &node.value {
-    for item in items {
-      plugins.push(convert_plugin(item, src)?);
-    }
+fn convert_plugins(field: &Field, src: &ConfigSource) -> Result<Spanned<Vec<PluginDeclaration>>, ConfigDiagnostic> {
+  let items = field.sequence("a sequence of plugins", src)?;
+  let mut plugins = Vec::with_capacity(items.len());
+  for item in items {
+    plugins.push(convert_plugin(item, src)?);
   }
-  Ok(Spanned::new(plugins, node.span))
+  Ok(Spanned::new(plugins, field.value.span))
 }
 
 fn convert_plugin(node: &Node, src: &ConfigSource) -> Result<PluginDeclaration, ConfigDiagnostic> {
-  let NodeValue::Map(entries) = &node.value else {
-    return Err(ConfigDiagnostic::expected_mapping(src, "a plugin", node.span));
-  };
-  let mut name: Option<String> = None;
-  let mut url: Option<Spanned<PluginUrl>> = None;
-  let mut config: Option<ConfigMap> = None;
-  let mut permissions: Option<Permissions> = None;
-  let mut permissions_span: Option<Span> = None;
+  let mut name = String::new();
+  let mut url = None;
+  let mut config = ConfigMap::new();
+  let mut permissions = None;
+  let mut permissions_span = None;
 
-  let mut seen: Vec<&str> = Vec::new();
-  for (key, value) in entries {
-    if let Some(k) = schema_key(key) {
-      if seen.contains(&k) {
-        return Err(ConfigDiagnostic::duplicate_key(src, k, key.span));
+  for field in fields(node, "a plugin", src)? {
+    match field.key {
+      "name" => field.text("a name", src)?.clone_into(&mut name),
+      "url" => url = Some(convert_url(&field, src)?),
+      "config" => config = field.config_map(src)?,
+      "permissions" => {
+        permissions = Some(convert_permissions(&field, src)?);
+        permissions_span = Some(Span::new(field.key_span.start, content_end(field.value, src.yaml)));
       }
-      seen.push(k);
-    }
-    match schema_key(key) {
-      Some("name") => name = Some(scalar_string(value).unwrap_or_default()),
-      Some("url") => {
-        if matches!(value.value, NodeValue::Null) {
-          return Err(ConfigDiagnostic::null_value(src, "url", "a plugin URL", value.span));
-        }
-        url = Some(convert_url(value, src)?);
-      }
-      Some("config") => config = Some(config_map(value)),
-      Some("permissions") => {
-        permissions = Some(convert_permissions(value, src)?);
-        permissions_span = Some(Span::new(key.span.start, content_end(value, src.yaml)));
-      }
-      other => {
-        return Err(ConfigDiagnostic::unknown_key(
-          src,
-          other.unwrap_or_default(),
-          "plugin",
-          key.span,
-        ));
-      }
+      other => return Err(ConfigDiagnostic::unknown_key(src, other, "plugin", field.key_span)),
     }
   }
 
-  let name = name.unwrap_or_default();
   let Some(url) = url else {
     return Err(ConfigDiagnostic::missing_url(src, &name, node.span));
   };
   Ok(PluginDeclaration {
     name,
     url,
-    config: config.unwrap_or_default(),
+    config,
     permissions,
     span: Span::new(item_start(node.span.start, src.yaml), content_end(node, src.yaml)),
     permissions_span,
@@ -284,90 +166,35 @@ fn content_end(node: &Node, yaml: &str) -> usize {
   }
 }
 
-fn convert_url(node: &Node, src: &ConfigSource) -> Result<Spanned<PluginUrl>, ConfigDiagnostic> {
-  let raw = scalar_string(node).ok_or_else(|| ConfigDiagnostic::invalid_url(src, "", node.span))?;
+fn convert_url(field: &Field, src: &ConfigSource) -> Result<Spanned<PluginUrl>, ConfigDiagnostic> {
+  let raw = field.text("a plugin URL", src)?;
   let scheme = raw.split_once("://").map(|(s, _)| s.to_lowercase());
   let url = match scheme.as_deref() {
-    Some("oci") => PluginUrl::Oci(raw.clone()),
-    Some("file") => PluginUrl::File(raw.clone()),
-    Some("http") => PluginUrl::Http(raw.clone()),
-    Some("https") => PluginUrl::Https(raw.clone()),
-    _ => return Err(ConfigDiagnostic::invalid_url(src, &raw, node.span)),
+    Some("oci") => PluginUrl::Oci(raw.to_owned()),
+    Some("file") => PluginUrl::File(raw.to_owned()),
+    Some("http") => PluginUrl::Http(raw.to_owned()),
+    Some("https") => PluginUrl::Https(raw.to_owned()),
+    _ => return Err(ConfigDiagnostic::invalid_url(src, raw, field.value.span)),
   };
-  Ok(Spanned::new(url, node.span))
+  Ok(Spanned::new(url, field.value.span))
 }
 
-#[must_use]
-fn config_map(node: &Node) -> ConfigMap {
-  match to_config_value(node).value {
-    ConfigValue::Map(m) => m,
-    _ => ConfigMap::new(),
-  }
-}
-
-#[must_use]
-fn to_config_value(node: &Node) -> Spanned<ConfigValue> {
-  let value = match &node.value {
-    NodeValue::Null => ConfigValue::Null,
-    NodeValue::Scalar(raw) => ConfigValue::String(raw.clone()),
-    NodeValue::Seq(items) => ConfigValue::List(items.iter().map(|item| to_config_value(item)).collect()),
-    NodeValue::Map(entries) => {
-      let mut m = ConfigMap::new();
-      for (key, val) in entries {
-        if let NodeValue::Scalar(raw) = &key.value {
-          m.insert(raw.clone(), to_config_value(val));
-        }
+fn convert_permissions(field: &Field, src: &ConfigSource) -> Result<Permissions, ConfigDiagnostic> {
+  let mut permissions = Permissions::deny();
+  for grant in field.mapping("a mapping", src)? {
+    match grant.key {
+      "network" => permissions.network = grant.text_list(src)?,
+      "exec" => permissions.exec = grant.text_list(src)?,
+      "env" => permissions.env = grant.text_list(src)?,
+      "filesystem" => {
+        let raw = grant.text("a filesystem access level", src)?;
+        permissions.filesystem =
+          parse_fs(raw).ok_or_else(|| ConfigDiagnostic::invalid_filesystem(src, raw, grant.value.span))?;
       }
-      ConfigValue::Map(m)
-    }
-  };
-  Spanned::new(value, node.span)
-}
-
-fn convert_permissions(node: &Node, src: &ConfigSource) -> Result<Permissions, ConfigDiagnostic> {
-  let NodeValue::Map(_) = &node.value else {
-    return Err(ConfigDiagnostic::expected_mapping(src, "a plugin's permissions", node.span));
-  };
-  let mut p = Permissions::deny();
-  if let NodeValue::Map(entries) = &node.value {
-    let mut seen: Vec<&str> = Vec::new();
-    for (key, value) in entries {
-      if let Some(k) = schema_key(key) {
-        if seen.contains(&k) {
-          return Err(ConfigDiagnostic::duplicate_key(src, k, key.span));
-        }
-        seen.push(k);
-      }
-      match schema_key(key) {
-        Some("network") => p.network = string_list(value),
-        Some("exec") => p.exec = string_list(value),
-        Some("env") => p.env = string_list(value),
-        Some("filesystem") => {
-          if let Some(s) = scalar_string(value) {
-            p.filesystem = parse_fs(&s).ok_or_else(|| ConfigDiagnostic::invalid_filesystem(src, &s, value.span))?;
-          }
-        }
-        other => {
-          return Err(ConfigDiagnostic::unknown_key(
-            src,
-            other.unwrap_or_default(),
-            "permissions",
-            key.span,
-          ));
-        }
-      }
+      other => return Err(ConfigDiagnostic::unknown_key(src, other, "permissions", grant.key_span)),
     }
   }
-  Ok(p)
-}
-
-#[must_use]
-fn string_list(node: &Node) -> Vec<String> {
-  match &node.value {
-    NodeValue::Seq(items) => items.iter().filter_map(|item| scalar_string(item)).collect(),
-    NodeValue::Scalar(raw) => vec![raw.clone()],
-    _ => Vec::new(),
-  }
+  Ok(permissions)
 }
 
 #[must_use]
@@ -380,90 +207,43 @@ fn parse_fs(raw: &str) -> Option<FilesystemAccess> {
   }
 }
 
-fn convert_stages(node: &Node, src: &ConfigSource) -> Result<Spanned<Vec<Stage>>, ConfigDiagnostic> {
-  let mut stages = Vec::new();
-  if let NodeValue::Map(entries) = &node.value {
-    for (key, value) in entries {
-      let Some(stage_name) = raw_key(key) else {
-        continue;
-      };
-      if matches!(value.value, NodeValue::Null) {
-        return Err(ConfigDiagnostic::null_value(
-          src,
-          stage_name,
-          "a sequence of steps",
-          value.span,
-        ));
-      }
-      let steps = convert_steps(value, src)?;
-      stages.push(Stage {
-        name: stage_name.to_string(),
-        steps,
-      });
+fn convert_stages(field: &Field, src: &ConfigSource) -> Result<Spanned<Vec<Stage>>, ConfigDiagnostic> {
+  let entries = field.mapping("a mapping of stages", src)?;
+  let mut stages = Vec::with_capacity(entries.len());
+  for stage in entries {
+    let items = stage.sequence("a sequence of steps", src)?;
+    let mut steps = Vec::with_capacity(items.len());
+    for item in items {
+      steps.push(convert_step(item, src)?);
     }
+    stages.push(Stage {
+      name: stage.key.to_owned(),
+      steps,
+    });
   }
-  Ok(Spanned::new(stages, node.span))
-}
-
-fn convert_steps(node: &Node, src: &ConfigSource) -> Result<Vec<Step>, ConfigDiagnostic> {
-  let NodeValue::Seq(items) = &node.value else {
-    return Err(ConfigDiagnostic::expected_sequence(src, "a stage's steps", node.span));
-  };
-  let mut steps = Vec::new();
-  for item in items {
-    steps.push(convert_step(item, src)?);
-  }
-  Ok(steps)
+  Ok(Spanned::new(stages, field.value.span))
 }
 
 fn convert_step(node: &Node, src: &ConfigSource) -> Result<Step, ConfigDiagnostic> {
-  let NodeValue::Map(entries) = &node.value else {
-    return Err(ConfigDiagnostic::expected_mapping(src, "a step", node.span));
-  };
-  let mut name: Option<String> = None;
-  let mut run: Option<Spanned<Run>> = None;
-  let mut condition: Option<String> = None;
-  let mut halt_if: Option<String> = None;
-  let mut continue_on_error: Option<bool> = None;
-  let mut config: Option<ConfigMap> = None;
+  let mut name = String::new();
+  let mut run = None;
+  let mut condition = None;
+  let mut halt_if = None;
+  let mut continue_on_error = false;
+  let mut config = ConfigMap::new();
 
-  let mut seen: Vec<&str> = Vec::new();
-  for (key, value) in entries {
-    if let Some(k) = schema_key(key) {
-      if seen.contains(&k) {
-        return Err(ConfigDiagnostic::duplicate_key(src, k, key.span));
-      }
-      seen.push(k);
-    }
-    match schema_key(key) {
-      Some("name") => name = Some(scalar_string(value).unwrap_or_default()),
-      Some("run") => run = Some(convert_run(value, src)?),
-      Some("condition") => {
-        if matches!(value.value, NodeValue::Null) {
-          return Err(ConfigDiagnostic::null_value(src, "condition", "an expression", value.span));
-        }
-        condition = scalar_string(value);
-      }
-      Some("haltIf") => {
-        if matches!(value.value, NodeValue::Null) {
-          return Err(ConfigDiagnostic::null_value(src, "haltIf", "an expression", value.span));
-        }
-        halt_if = scalar_string(value);
-      }
-      Some("continueOnError") => continue_on_error = Some(parse_bool(value, src)?),
-      Some("config") => config = Some(config_map(value)),
-      other => {
-        return Err(ConfigDiagnostic::unknown_key(
-          src,
-          other.unwrap_or_default(),
-          "step",
-          key.span,
-        ));
-      }
+  for field in fields(node, "a step", src)? {
+    match field.key {
+      "name" => field.text("a name", src)?.clone_into(&mut name),
+      "run" => run = Some(convert_run(&field, src)?),
+      "condition" => condition = Some(field.text("an expression", src)?.to_owned()),
+      "haltIf" => halt_if = Some(field.text("an expression", src)?.to_owned()),
+      "continueOnError" => continue_on_error = parse_bool(&field, src)?,
+      "config" => config = field.config_map(src)?,
+      other => return Err(ConfigDiagnostic::unknown_key(src, other, "step", field.key_span)),
     }
   }
 
-  let name = name.unwrap_or_default();
   let Some(run) = run else {
     return Err(ConfigDiagnostic::missing_run(src, &name, node.span));
   };
@@ -472,31 +252,31 @@ fn convert_step(node: &Node, src: &ConfigSource) -> Result<Step, ConfigDiagnosti
     run,
     condition,
     halt_if,
-    continue_on_error: continue_on_error.unwrap_or(false),
-    config: config.unwrap_or_default(),
+    continue_on_error,
+    config,
   })
 }
 
-fn convert_run(node: &Node, src: &ConfigSource) -> Result<Spanned<Run>, ConfigDiagnostic> {
-  let raw = scalar_string(node).unwrap_or_default();
+fn convert_run(field: &Field, src: &ConfigSource) -> Result<Spanned<Run>, ConfigDiagnostic> {
+  let raw = field.text("a 'plugin.middleware' reference", src)?;
   match raw.split_once('.') {
     Some((plugin, middleware)) if !plugin.is_empty() && !middleware.is_empty() => Ok(Spanned::new(
       Run {
         plugin: plugin.to_string(),
         middleware: middleware.to_string(),
       },
-      node.span,
+      field.value.span,
     )),
-    _ => Err(ConfigDiagnostic::invalid_run(src, &raw, node.span)),
+    _ => Err(ConfigDiagnostic::invalid_run(src, raw, field.value.span)),
   }
 }
 
-fn parse_bool(node: &Node, src: &ConfigSource) -> Result<bool, ConfigDiagnostic> {
-  let raw = scalar_string(node).unwrap_or_default();
+fn parse_bool(field: &Field, src: &ConfigSource) -> Result<bool, ConfigDiagnostic> {
+  let raw = field.text("'true' or 'false'", src)?;
   match raw.to_lowercase().as_str() {
     "true" => Ok(true),
     "false" => Ok(false),
-    _ => Err(ConfigDiagnostic::invalid_bool(src, "continueOnError", &raw, node.span)),
+    _ => Err(ConfigDiagnostic::invalid_bool(src, field.key, raw, field.value.span)),
   }
 }
 
@@ -504,6 +284,7 @@ fn parse_bool(node: &Node, src: &ConfigSource) -> Result<bool, ConfigDiagnostic>
 mod tests {
   use super::*;
   use crate::pipeline::config::limits::MAX_DEPTH;
+  use crate::pipeline::config::model::ConfigValue;
   use miette::Diagnostic;
 
   const PLUGINS: &str = "plugins:\n  - name: tp\n    url: file://tp.wasm\n";
@@ -574,9 +355,8 @@ mod tests {
 
   #[test]
   fn parses_plugin_config_into_a_nested_value_tree() {
-    let yaml = plugin_yaml(
-      "    config:\n      token: abc\n      list: [x, ~]\n      nested:\n        deep: 1\n      empty: ~\n      ? [ignored]\n      : dropped\n",
-    );
+    let yaml =
+      plugin_yaml("    config:\n      token: abc\n      list: [x, ~]\n      nested:\n        deep: 1\n      empty: ~\n");
     let config = parse(&yaml);
     let plugin_config = &config.plugins.value[0].config;
 
@@ -597,9 +377,15 @@ mod tests {
   }
 
   #[test]
-  fn non_mapping_plugin_config_becomes_empty() {
-    let config = parse(&plugin_yaml("    config: just-a-string\n"));
-    assert!(config.plugins.value[0].config.is_empty());
+  fn a_repeated_key_inside_config_keeps_the_last_value() {
+    let yaml = plugin_yaml("    config:\n      key: first\n      key: last\n      nested: {key: a, key: b}\n");
+    let config = parse(&yaml);
+    let values = &config.plugins.value[0].config;
+    assert_eq!(values["key"].value, ConfigValue::String("last".into()));
+    let ConfigValue::Map(nested) = &values["nested"].value else {
+      panic!("expected a nested map")
+    };
+    assert_eq!(nested["key"].value, ConfigValue::String("b".into()));
   }
 
   #[test]
@@ -684,7 +470,7 @@ mod tests {
   #[test]
   fn parses_permissions_lists_and_filesystem_levels() {
     let yaml = plugin_yaml(
-      "    permissions:\n      network: [api.example.com, '*.acme.io']\n      exec: git\n      env: {}\n      filesystem: Read-Only\n",
+      "    permissions:\n      network: [api.example.com, '*.acme.io']\n      exec: git\n      env: []\n      filesystem: Read-Only\n",
     );
     let permissions = parse(&yaml).plugins.value[0].permissions.clone().expect("permissions");
 
@@ -692,6 +478,17 @@ mod tests {
     assert_eq!(permissions.exec, vec!["git"]);
     assert!(permissions.env.is_empty());
     assert_eq!(permissions.filesystem, FilesystemAccess::ReadOnly);
+  }
+
+  #[test]
+  fn a_permission_that_is_not_listed_stays_denied() {
+    let yaml = plugin_yaml("    permissions:\n      network: [api.example.com]\n");
+    let permissions = parse(&yaml).plugins.value[0].permissions.clone().expect("permissions");
+
+    assert_eq!(permissions.network, ["api.example.com"]);
+    assert!(permissions.exec.is_empty());
+    assert!(permissions.env.is_empty());
+    assert_eq!(permissions.filesystem, FilesystemAccess::None);
   }
 
   #[test]
@@ -707,13 +504,6 @@ mod tests {
       let permissions = parse(&yaml).plugins.value[0].permissions.clone().expect("permissions");
       assert_eq!(permissions.filesystem, expected, "{raw}");
     }
-  }
-
-  #[test]
-  fn non_scalar_filesystem_keeps_the_deny_default() {
-    let yaml = plugin_yaml("    permissions:\n      filesystem: [read-write]\n");
-    let permissions = parse(&yaml).plugins.value[0].permissions.clone().expect("permissions");
-    assert_eq!(permissions.filesystem, FilesystemAccess::None);
   }
 
   #[test]
@@ -742,22 +532,10 @@ mod tests {
   }
 
   #[test]
-  fn keeps_stage_order_and_skips_non_scalar_stage_keys() {
-    let yaml = format!("{PLUGINS}stages:\n  deploy:\n    - run: tp.a\n  ? [odd]\n  : - run: tp.b\n  build:\n    - run: tp.c\n");
+  fn keeps_stage_order() {
+    let yaml = format!("{PLUGINS}stages:\n  deploy:\n    - run: tp.a\n  build:\n    - run: tp.c\n");
     let names: Vec<_> = parse(&yaml).stages.value.iter().map(|s| s.name.clone()).collect();
     assert_eq!(names, vec!["deploy", "build"]);
-  }
-
-  #[test]
-  fn non_scalar_argument_keys_are_skipped() {
-    let config = parse(&with_plugins_and_stages("arguments:\n  ? [odd]\n  : v\n  kept: yes\n"));
-    assert_eq!(config.arguments.len(), 1);
-  }
-
-  #[test]
-  fn non_mapping_arguments_are_ignored() {
-    let config = parse(&with_plugins_and_stages("arguments: scalar\n"));
-    assert!(config.arguments.is_empty());
   }
 
   #[test]
@@ -820,11 +598,14 @@ mod tests {
   }
 
   #[test]
-  fn non_mapping_stages_mean_no_stages() {
-    let diagnostic = error(&format!("{PLUGINS}stages: [build]\n"));
+  fn empty_collections_keep_their_own_message() {
     assert_eq!(
-      diagnostic.message(),
+      error(&format!("{PLUGINS}stages: {{}}\n")).message(),
       "No stages defined. A pipeline needs at least one stage."
+    );
+    assert_eq!(
+      error(&format!("plugins: []\n{STAGES}")).message(),
+      "No plugins declared. Every step runs a middleware from a plugin, so at least one is required."
     );
   }
 
@@ -836,12 +617,6 @@ mod tests {
       "No plugins declared. Every step runs a middleware from a plugin, so at least one is required."
     );
     assert_eq!(label(&diagnostic), "define at least one plugin");
-  }
-
-  #[test]
-  fn non_sequence_plugins_mean_no_plugins() {
-    let diagnostic = error(&format!("plugins:\n  tp: file://x.wasm\n{STAGES}"));
-    assert!(diagnostic.message().starts_with("No plugins declared."));
   }
 
   #[test]
@@ -871,6 +646,9 @@ mod tests {
       plugin_yaml("    url: file://again.wasm\n"),
       plugin_yaml("    permissions:\n      exec: [a]\n      exec: [b]\n"),
       step_yaml("      run: tp.again\n"),
+      format!("{PLUGINS}{STAGES}  build:\n    - run: tp.again\n"),
+      with_plugins_and_stages("arguments:\n  target: a\n  target: b\n"),
+      with_plugins_and_stages("variables:\n  region: a\n  region: b\n"),
     ];
     for yaml in &cases {
       let diagnostic = error(yaml);
@@ -906,17 +684,170 @@ mod tests {
     }
   }
 
+  fn wrong_permission_shapes() -> [(String, &'static str, &'static str); 7] {
+    [
+      (
+        plugin_yaml("    permissions:\n      network: {git: true}\n"),
+        "Key 'network' expects a string or a sequence of strings, but has a mapping.",
+        "{git: true}",
+      ),
+      (
+        plugin_yaml("    permissions:\n      exec: {git: true}\n"),
+        "Key 'exec' expects a string or a sequence of strings, but has a mapping.",
+        "{git: true}",
+      ),
+      (
+        plugin_yaml("    permissions:\n      env: {git: true}\n"),
+        "Key 'env' expects a string or a sequence of strings, but has a mapping.",
+        "{git: true}",
+      ),
+      (
+        plugin_yaml("    permissions:\n      exec: [git, [sh]]\n"),
+        "Key 'exec' expects a string in each item, but has a sequence.",
+        "[sh]",
+      ),
+      (
+        plugin_yaml("    permissions: [network]\n"),
+        "Key 'permissions' expects a mapping, but has a sequence.",
+        "[network]",
+      ),
+      (
+        plugin_yaml("    permissions: all\n"),
+        "Key 'permissions' expects a mapping, but has a single value.",
+        "all",
+      ),
+      (
+        plugin_yaml("    permissions:\n      filesystem: [read-write]\n"),
+        "Key 'filesystem' expects a filesystem access level, but has a sequence.",
+        "[read-write]",
+      ),
+    ]
+  }
+
   #[test]
-  fn non_scalar_keys_are_unknown_keys() {
+  fn a_field_of_the_wrong_shape_is_refused() {
     let cases = [
+      (
+        step_yaml("      condition: [false]\n"),
+        "Key 'condition' expects an expression, but has a sequence.",
+        "[false]",
+      ),
+      (
+        step_yaml("      condition: {a: false}\n"),
+        "Key 'condition' expects an expression, but has a mapping.",
+        "{a: false}",
+      ),
+      (
+        step_yaml("      haltIf: [true]\n"),
+        "Key 'haltIf' expects an expression, but has a sequence.",
+        "[true]",
+      ),
+      (
+        step_yaml("      haltIf: {a: true}\n"),
+        "Key 'haltIf' expects an expression, but has a mapping.",
+        "{a: true}",
+      ),
+      (
+        step_yaml("      config: oops\n"),
+        "Key 'config' expects a mapping, but has a single value.",
+        "oops",
+      ),
+      (
+        plugin_yaml("    config: oops\n"),
+        "Key 'config' expects a mapping, but has a single value.",
+        "oops",
+      ),
+      (
+        step_yaml("      config: [a]\n"),
+        "Key 'config' expects a mapping, but has a sequence.",
+        "[a]",
+      ),
+      (
+        format!("plugins: {{tp: x}}\n{STAGES}"),
+        "Key 'plugins' expects a sequence of plugins, but has a mapping.",
+        "{tp: x}",
+      ),
+      (
+        format!("{PLUGINS}stages: [build]\n"),
+        "Key 'stages' expects a mapping of stages, but has a sequence.",
+        "[build]",
+      ),
+      (
+        format!("{PLUGINS}stages:\n  build: {{run: tp.go}}\n"),
+        "Key 'build' expects a sequence of steps, but has a mapping.",
+        "{run: tp.go}",
+      ),
+      (
+        with_plugins_and_stages("arguments: scalar\n"),
+        "Key 'arguments' expects a mapping, but has a single value.",
+        "scalar",
+      ),
+      (
+        with_plugins_and_stages("variables: scalar\n"),
+        "Key 'variables' expects a mapping, but has a single value.",
+        "scalar",
+      ),
+      (
+        with_plugins_and_stages("name: [a]\n"),
+        "Key 'name' expects a name, but has a sequence.",
+        "[a]",
+      ),
+      (
+        format!("plugins:\n  - name: [a]\n    url: file://tp.wasm\n{STAGES}"),
+        "Key 'name' expects a name, but has a sequence.",
+        "[a]",
+      ),
+      (
+        format!("{PLUGINS}stages:\n  build:\n    - name: [a]\n      run: tp.go\n"),
+        "Key 'name' expects a name, but has a sequence.",
+        "[a]",
+      ),
+      (
+        format!("plugins:\n  - name: tp\n    url: [a]\n{STAGES}"),
+        "Key 'url' expects a plugin URL, but has a sequence.",
+        "[a]",
+      ),
+      (
+        format!("{PLUGINS}stages:\n  build:\n    - run: [tp.go]\n"),
+        "Key 'run' expects a 'plugin.middleware' reference, but has a sequence.",
+        "[tp.go]",
+      ),
+      (
+        step_yaml("      continueOnError: [true]\n"),
+        "Key 'continueOnError' expects 'true' or 'false', but has a sequence.",
+        "[true]",
+      ),
+    ];
+    for (yaml, message, value) in cases.iter().chain(&wrong_permission_shapes()) {
+      let diagnostic = error(yaml);
+      assert_eq!(diagnostic.message(), *message, "{yaml}");
+      assert_eq!(underlined(yaml, &diagnostic), *value, "{yaml}");
+    }
+  }
+
+  #[test]
+  fn a_key_that_is_not_text_is_refused() {
+    let list_keys = [
       with_plugins_and_stages("? [a]\n: b\n"),
       plugin_yaml("    ? [a]\n    : b\n"),
       plugin_yaml("    permissions:\n      ? [a]\n      : b\n"),
       step_yaml("      ? [a]\n      : b\n"),
+      with_plugins_and_stages("arguments:\n  ? [a]\n  : b\n"),
+      with_plugins_and_stages("variables:\n  ? [a]\n  : b\n"),
+      format!("{PLUGINS}stages:\n  ? [a]\n  : - run: tp.go\n"),
+      plugin_yaml("    config:\n      ? [a]\n      : b\n"),
+      step_yaml("      config:\n        nested:\n          ? [a]\n          : b\n"),
+    ]
+    .map(|yaml| (yaml, "[a]"));
+    let other_keys = [
+      (with_plugins_and_stages("~: b\n"), "~"),
+      (with_plugins_and_stages("? {a: b}\n: c\n"), "{a: b}"),
     ];
-    for yaml in &cases {
+    for (yaml, key) in list_keys.iter().chain(&other_keys) {
       let diagnostic = error(yaml);
-      assert!(diagnostic.message().ends_with("key ''."), "{}", diagnostic.message());
+      assert_eq!(diagnostic.message(), "A key in the release file must be text.", "{yaml}");
+      assert_eq!(label(&diagnostic), "expected a text key");
+      assert_eq!(underlined(yaml, &diagnostic), *key, "{yaml}");
     }
   }
 
@@ -955,6 +886,42 @@ mod tests {
         step_yaml("      haltIf: ~\n"),
         "Key 'haltIf' expects an expression, but has no value.",
       ),
+      (
+        with_plugins_and_stages("name:\n"),
+        "Key 'name' expects a name, but has no value.",
+      ),
+      (
+        plugin_yaml("    config:\n"),
+        "Key 'config' expects a mapping, but has no value.",
+      ),
+      (
+        step_yaml("      config:\n"),
+        "Key 'config' expects a mapping, but has no value.",
+      ),
+      (
+        plugin_yaml("    permissions:\n"),
+        "Key 'permissions' expects a mapping, but has no value.",
+      ),
+      (
+        plugin_yaml("    permissions:\n      network:\n"),
+        "Key 'network' expects a string or a sequence of strings, but has no value.",
+      ),
+      (
+        plugin_yaml("    permissions:\n      filesystem:\n"),
+        "Key 'filesystem' expects a filesystem access level, but has no value.",
+      ),
+      (
+        format!("{PLUGINS}stages:\n  build:\n    - run:\n"),
+        "Key 'run' expects a 'plugin.middleware' reference, but has no value.",
+      ),
+      (
+        step_yaml("      continueOnError:\n"),
+        "Key 'continueOnError' expects 'true' or 'false', but has no value.",
+      ),
+      (
+        plugin_yaml("    permissions:\n      exec: [git, ~]\n"),
+        "Key 'exec' expects a string in each item, but has no value.",
+      ),
     ];
     for (yaml, message) in &cases {
       let diagnostic = error(yaml);
@@ -967,7 +934,7 @@ mod tests {
   fn non_scalar_string_map_values_are_rejected() {
     let yaml = with_plugins_and_stages("variables:\n  region: [eu, us]\n");
     let diagnostic = error(&yaml);
-    assert_eq!(diagnostic.message(), "Expected a string value in variables.");
+    assert_eq!(diagnostic.message(), "Key 'region' expects a string, but has a sequence.");
     assert_eq!(underlined(&yaml, &diagnostic), "[eu, us]");
     assert_eq!(label(&diagnostic), "expected a string");
   }
@@ -1001,18 +968,6 @@ mod tests {
   }
 
   #[test]
-  fn non_scalar_url_is_rejected() {
-    let diagnostic = error(&format!("plugins:\n  - name: tp\n    url: [a]\n{STAGES}"));
-    assert!(diagnostic.message().starts_with("Invalid plugin url: ."));
-  }
-
-  #[test]
-  fn permissions_must_be_a_mapping() {
-    let diagnostic = error(&plugin_yaml("    permissions: [network]\n"));
-    assert_eq!(diagnostic.message(), "Expected a mapping for a plugin's permissions.");
-  }
-
-  #[test]
   fn invalid_filesystem_level_is_rejected() {
     let yaml = plugin_yaml("    permissions:\n      filesystem: everything\n");
     let diagnostic = error(&yaml);
@@ -1022,13 +977,6 @@ mod tests {
     );
     assert_eq!(underlined(&yaml, &diagnostic), "everything");
     assert_eq!(label(&diagnostic), "unrecognized filesystem access level");
-  }
-
-  #[test]
-  fn steps_must_be_a_sequence() {
-    let diagnostic = error(&format!("{PLUGINS}stages:\n  build:\n    run: tp.go\n"));
-    assert_eq!(diagnostic.message(), "Expected a sequence for a stage's steps.");
-    assert_eq!(label(&diagnostic), "expected a sequence");
   }
 
   #[test]
@@ -1106,11 +1054,11 @@ mod tests {
 
   #[test]
   fn plugin_span_ends_at_a_last_key_without_a_value() {
-    let yaml = "plugins:\n  - name: a\n    url: file://a.wasm\n    config:\nstages:\n  s:\n    - run: a.go\n";
+    let yaml = "plugins:\n  - name: a\n    url: file://a.wasm\n    config:\n      note:\nstages:\n  s:\n    - run: a.go\n";
     let config = parse(yaml);
     let span = config.plugins.value[0].span;
     assert!(
-      yaml[span.start..span.end].ends_with("config"),
+      yaml[span.start..span.end].ends_with("note"),
       "{:?}",
       &yaml[span.start..span.end]
     );
@@ -1269,7 +1217,7 @@ mod tests {
     // Four levels of ten aliases expand to about 12,000 nodes, well inside the budget: the tree builds,
     // and only the schema refuses a list where `variables` expects a string.
     let diagnostic = error(&nested_aliases("v", 4, 10));
-    assert_eq!(diagnostic.message(), "Expected a string value in variables.");
+    assert_eq!(diagnostic.message(), "Key 'l1' expects a string, but has a sequence.");
   }
 
   #[test]
