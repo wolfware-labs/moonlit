@@ -10,7 +10,7 @@ license = "MIT OR Apache-2.0"
 authors = ["Wolfware LLC"]
 repository = "https://github.com/wolfware-labs/moonlit"
 homepage = "https://moonlit.rs/"
-rust-version = "1.97"
+rust-version = "1.98"
 
 [workspace.lints.clippy]
 pedantic = { level = "warn", priority = -1 }
@@ -20,7 +20,7 @@ assert_is_empty = "allow"
 unused_async_trait_impl = "allow"
 
 [workspace.dependencies]
-wit-parser = "0.258.3"
+wit-parser = "0.264.0"
 wit-bindgen = "0.62.0"
 saphyr-parser = "=0.0.12"
 miette = "7.6"
@@ -44,10 +44,12 @@ dirs = "7"
 base64 = "0.23"
 wiremock = "0.6"
 tempfile = "3"
-wasmtime = { version = "49.0.7", features = ["component-model", "async"] }
-wasmtime-wasi = { version = "49.0.7", default-features = false, features = ["p2"] }
-wasmtime-wasi-http = { version = "49.0.7", default-features = false, features = ["default-send-request", "p2"] }
-wasmparser = "0.258.3"
+wasmtime = { version = "52.0.1", features = ["component-model", "async"] }
+wasmtime-wasi = { version = "52.0.1", default-features = false, features = ["p2"] }
+wasmtime-wasi-http = { version = "52.0.1", default-features = false, features = ["default-send-request", "p2"] }
+wasmparser = "0.264.0"
+rustls = { version = "0.23.45", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+rustls-platform-verifier = "0.7"
 anyhow = "1"
 hyper = "1"
 http-body-util = "0.1"

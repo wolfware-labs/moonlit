@@ -6,9 +6,45 @@ use crate::plugin::permissions::PermissionKind;
 use globset::GlobSet;
 use http_body_util::BodyExt;
 use hyper::http;
+use hyper::http::uri::Scheme;
+use rustls::crypto::aws_lc_rs;
+use rustls::{ClientConfig, ConfigBuilder, RootCertStore, WantsVerifier};
+use rustls_platform_verifier::BuilderVerifierExt;
 use std::future::Future;
-use std::sync::Arc;
-use wasmtime_wasi_http::{Error, RequestOptions, WasiBody, WasiHttpHooks, default_send_request};
+use std::sync::{Arc, LazyLock};
+use wasmtime_wasi_http::{Error, RequestOptions, WasiBody, WasiHttpHooks, default_send_request_with_tls_config};
+
+/// Trusts the machine's certificate authorities, as the engine's own downloads do. Loading them fails on a machine that
+/// has none.
+static MACHINE_TRUST: LazyLock<Result<Arc<ClientConfig>, rustls::Error>> = LazyLock::new(|| {
+  let config = tls_client().with_platform_verifier()?.with_no_client_auth();
+  Ok(Arc::new(config))
+});
+
+/// Trusts no server. A plain HTTP request also has to pass a TLS configuration, and must work on a machine without
+/// certificate authorities.
+static NO_TRUST: LazyLock<Arc<ClientConfig>> = LazyLock::new(|| {
+  let config = tls_client()
+    .with_root_certificates(RootCertStore::empty())
+    .with_no_client_auth();
+  Arc::new(config)
+});
+
+/// Names the crypto provider, because the build links two and rustls does not choose between them.
+fn tls_client() -> ConfigBuilder<ClientConfig, WantsVerifier> {
+  ClientConfig::builder_with_provider(Arc::new(aws_lc_rs::default_provider()))
+    .with_safe_default_protocol_versions()
+    .expect("the provider supports rustls's default TLS versions")
+}
+
+fn tls_config(scheme: Option<&Scheme>) -> Result<Arc<ClientConfig>, Error> {
+  if scheme != Some(&Scheme::HTTPS) {
+    return Ok(NO_TRUST.clone());
+  }
+  MACHINE_TRUST
+    .clone()
+    .map_err(|e| Error::InternalError(Some(format!("cannot verify HTTPS servers on this machine: {e}"))))
+}
 
 pub struct AllowlistHooks {
   allowed: GlobSet,
@@ -57,7 +93,8 @@ impl WasiHttpHooks for AllowlistHooks {
 
     _ = fut;
     Box::new(async move {
-      let (res, io) = default_send_request(request, options).await?;
+      let tls = tls_config(request.uri().scheme())?;
+      let (res, io) = default_send_request_with_tls_config(request, options, tls).await?;
       Ok((
         res.map(BodyExt::boxed_unsync),
         Box::new(io) as Box<dyn Future<Output = _> + Send>,
