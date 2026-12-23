@@ -63,6 +63,10 @@ name = "release_file"
 harness = false
 
 [[bench]]
+name = "error_line"
+harness = false
+
+[[bench]]
 name = "log_delivery"
 harness = false
 
