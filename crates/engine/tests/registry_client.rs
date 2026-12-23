@@ -418,6 +418,7 @@ fn with_base_url_is_verbatim() {
   );
 }
 
+#[expect(clippy::disallowed_methods, reason = "it counts only version lookups, by their query")]
 async fn lookups(server: &MockServer) -> usize {
   server
     .received_requests()
