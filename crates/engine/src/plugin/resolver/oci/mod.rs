@@ -144,7 +144,7 @@ fn parse_middlewares(config_json: &[u8]) -> Option<Vec<String>> {
 mod tests {
   use super::*;
   use crate::cache::Clock;
-  use crate::plugin::resolver::tests::{HANG_GUARD, silent_server};
+  use crate::plugin::resolver::tests::{HANG_GUARD, stalling_server};
   use sha2::{Digest, Sha256};
   use std::sync::Arc;
   use std::sync::Mutex;
@@ -567,7 +567,7 @@ mod tests {
 
   #[tokio::test(start_paused = true)]
   async fn a_registry_that_accepts_and_never_answers_is_a_network_error() {
-    let (addr, held) = silent_server().await;
+    let addr = stalling_server(b"").await;
     let host = addr.to_string();
     let dir = tempfile::tempdir().unwrap();
     let cache = cache_at(&dir, &Arc::new(AtomicU64::new(1_000)));
@@ -586,7 +586,6 @@ mod tests {
       ),
     )
     .await;
-    held.abort();
 
     let err = result.expect("resolve returned before the outer timeout").unwrap_err();
     assert!(matches!(err, ResolveError::Network(_)), "{err:?}");

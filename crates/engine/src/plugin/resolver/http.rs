@@ -133,11 +133,11 @@ async fn resolve_http_with(
 mod tests {
   use super::*;
   use crate::cache::SystemClock;
-  use crate::plugin::resolver::tests::{HANG_GUARD, silent_server};
+  use crate::plugin::resolver::tests::{HANG_GUARD, stalling_server};
 
   #[tokio::test(start_paused = true)]
   async fn a_server_that_accepts_and_never_answers_is_a_network_error() {
-    let (addr, held) = silent_server().await;
+    let addr = stalling_server(b"").await;
     let url = format!("http://{addr}/plugin.wasm");
     let dir = tempfile::tempdir().unwrap();
     let cache = Cache::with_root_and_clock(dir.path().to_path_buf(), Box::new(SystemClock));
@@ -145,7 +145,6 @@ mod tests {
     let client = download_client(Duration::from_millis(200), Duration::from_millis(200));
 
     let result = tokio::time::timeout(HANG_GUARD, resolve_http_with(&client, &url, &opts, &cache, None)).await;
-    held.abort();
 
     let err = result.expect("resolve returned before the outer timeout").unwrap_err();
     assert!(matches!(err, ResolveError::Network(_)), "{err:?}");
