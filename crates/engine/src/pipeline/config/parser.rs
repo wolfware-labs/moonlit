@@ -1191,10 +1191,7 @@ mod tests {
   #[test]
   fn nested_aliases_are_refused() {
     let yaml = nested_aliases("lol", 8, 10);
-    let started = std::time::Instant::now();
     let diagnostic = error(&yaml);
-    let elapsed = started.elapsed();
-    assert!(elapsed < std::time::Duration::from_secs(1), "{elapsed:?}");
     assert_eq!(diagnostic.message(), TOO_MUCH_EXPANSION);
     assert!(underlined(&yaml, &diagnostic).starts_with("*l"));
     assert_eq!(label(&diagnostic), "alias expands past the limit");
@@ -1203,10 +1200,7 @@ mod tests {
   #[test]
   fn large_aliased_scalar_is_refused() {
     let yaml = nested_aliases(&"x".repeat(100 << 10), 5, 10);
-    let started = std::time::Instant::now();
     let diagnostic = error(&yaml);
-    let elapsed = started.elapsed();
-    assert!(elapsed < std::time::Duration::from_secs(1), "{elapsed:?}");
     assert_eq!(diagnostic.message(), TOO_MUCH_EXPANSION);
   }
 

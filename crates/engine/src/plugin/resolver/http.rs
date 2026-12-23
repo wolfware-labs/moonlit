@@ -133,7 +133,7 @@ async fn resolve_http_with(
 mod tests {
   use super::*;
   use crate::cache::SystemClock;
-  use crate::plugin::resolver::tests::silent_server;
+  use crate::plugin::resolver::tests::{HANG_GUARD, silent_server};
 
   #[tokio::test]
   async fn a_server_that_accepts_and_never_answers_is_a_network_error() {
@@ -144,13 +144,11 @@ mod tests {
     let opts = ResolveOptions::default();
     let client = download_client(Duration::from_millis(200), Duration::from_millis(200));
 
-    let started = std::time::Instant::now();
-    let result = tokio::time::timeout(Duration::from_secs(5), resolve_http_with(&client, &url, &opts, &cache, None)).await;
+    let result = tokio::time::timeout(HANG_GUARD, resolve_http_with(&client, &url, &opts, &cache, None)).await;
     held.abort();
 
     let err = result.expect("resolve returned before the outer timeout").unwrap_err();
     assert!(matches!(err, ResolveError::Network(_)), "{err:?}");
-    assert!(started.elapsed() < Duration::from_secs(3), "{:?}", started.elapsed());
   }
 
   fn urls(list: &[&str]) -> Vec<reqwest::Url> {

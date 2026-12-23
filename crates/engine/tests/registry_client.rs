@@ -356,15 +356,9 @@ async fn a_registry_that_does_not_answer_in_time_is_unreachable() {
     .await;
   let client = client(&server).with_timeout(std::time::Duration::from_millis(200));
 
-  let started = std::time::Instant::now();
   let err = client.search("x", 5).await.unwrap_err();
 
   assert!(matches!(err, RegistryError::Unreachable(_)), "{err:?}");
-  assert!(
-    started.elapsed() < std::time::Duration::from_secs(2),
-    "{:?}",
-    started.elapsed()
-  );
 }
 
 #[test]

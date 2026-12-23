@@ -78,6 +78,7 @@ semver = { workspace = true, optional = true }
 tempfile = { workspace = true, optional = true }
 
 [dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
 wit-parser.workspace = true
 wiremock.workspace = true
 flate2.workspace = true
