@@ -2,36 +2,17 @@
 
 #[path = "support/isolated.rs"]
 mod isolated;
+#[path = "support/sleeping.rs"]
+mod sleeping;
+
+use sleeping::sleeping_release;
 
 use std::io::{BufRead, BufReader};
 use std::os::fd::AsRawFd;
-use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
 use std::sync::mpsc;
 use std::time::Duration;
 use tempfile::TempDir;
-
-fn fixture_wasm_url() -> String {
-  let p = Path::new(env!("CARGO_MANIFEST_DIR"))
-    .join("../engine/tests/fixtures/test_plugin.wasm")
-    .canonicalize()
-    .expect("fixture wasm exists");
-  format!("file://{}", p.display())
-}
-
-fn sleeping_release(name: &str) -> (TempDir, PathBuf) {
-  let dir = tempfile::tempdir().unwrap();
-  let release = dir.path().join("release.yml");
-  std::fs::write(
-    &release,
-    format!(
-      "name: {name}\nplugins:\n  - name: tp\n    url: {}\n    permissions:\n      network: [api.example.com]\nstages:\n  build:\n    - name: s1\n      run: tp.sleep\n      config:\n        ms: '600000'\n",
-      fixture_wasm_url()
-    ),
-  )
-  .unwrap();
-  (dir, release)
-}
 
 #[test]
 fn ctrl_c_cancels_a_running_pipeline() {
@@ -103,8 +84,7 @@ fn wait_until_the_name_is_written(child: &mut Child) {
 }
 
 fn interrupt(child: &Child) {
-  let pid = libc::pid_t::try_from(child.id()).unwrap();
-  assert_eq!(unsafe { libc::kill(pid, libc::SIGINT) }, 0);
+  sleeping::interrupt(child.id());
 }
 
 #[test]
