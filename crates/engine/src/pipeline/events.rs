@@ -47,6 +47,13 @@ impl EventSender {
     let _ = self.queue.send(Queued { event, size });
   }
 
+  /// Queues a progress update only when there is room. Later updates replace the same status.
+  pub(crate) fn offer(&self, event: PipelineEvent) {
+    if self.has_room(*self.backlog.borrow()) {
+      self.send(event);
+    }
+  }
+
   /// Waits until the reader has caught up to [`MAX_BACKLOG`] or is gone. Dropping the wait loses no event.
   pub(crate) async fn room(&self) {
     let _ = self.backlog.subscribe().wait_for(|backlog| self.has_room(*backlog)).await;
@@ -183,6 +190,25 @@ mod tests {
         tokio::time::timeout(Duration::from_secs(5), writer).await.unwrap().unwrap();
       }
     }
+  }
+
+  #[tokio::test]
+  async fn progress_is_dropped_only_while_the_backlog_is_full() {
+    let (sender, mut receiver) = event_channel();
+    let pull = |received| PipelineEvent::PluginPullProgress {
+      name: "tp".to_string(),
+      received,
+      total: None,
+    };
+    sender.offer(pull(1));
+    assert_eq!(receiver.recv().await, Some(pull(1)));
+    let sent = fill(&sender);
+    sender.offer(pull(2));
+    for _ in 0..sent {
+      assert!(matches!(receiver.recv().await, Some(PipelineEvent::StepLog { .. })));
+    }
+    assert!(receiver.try_recv().is_err());
+    assert_eq!(*sender.backlog.borrow(), 0);
   }
 
   #[tokio::test]

@@ -1,9 +1,7 @@
 use crate::logging::LogLevel;
 use crate::pipeline::config::ConfigMap;
-use crate::plugin::host::HostEventSink;
 use serde::Serialize;
 use std::time::Duration;
-use tokio::sync::mpsc::Sender;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -74,26 +72,6 @@ pub struct PipelineSummary {
   #[serde(rename = "total_duration_ms", serialize_with = "serializers::serialize_duration_ms")]
   pub total_duration: Duration,
   pub warnings: Vec<String>,
-}
-
-pub struct ChannelSink {
-  pub events: Sender<PipelineEvent>,
-}
-
-impl HostEventSink for ChannelSink {
-  fn log(&self, step: &str, level: LogLevel, message: &str) {
-    let _ = self.events.try_send(PipelineEvent::StepLog {
-      step: step.to_string(),
-      level,
-      message: message.to_string(),
-    });
-  }
-  fn progress(&self, step: &str, message: &str) {
-    let _ = self.events.try_send(PipelineEvent::StepProgress {
-      step: step.to_string(),
-      message: message.to_string(),
-    });
-  }
 }
 
 pub struct FlatStep {

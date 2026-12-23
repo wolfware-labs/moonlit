@@ -4,8 +4,7 @@ use std::time::Duration;
 use moonlit_engine::engine::Engine;
 use moonlit_engine::engine::config::EngineSettings;
 use moonlit_engine::pipeline::manifest::PipelineManifest;
-use moonlit_engine::pipeline::{Pipeline, PipelineError, PipelineEvent, PipelineOptions};
-use tokio::sync::mpsc::{Receiver, channel};
+use moonlit_engine::pipeline::{EventReceiver, Pipeline, PipelineError, PipelineEvent, PipelineOptions, event_channel};
 use tokio_util::sync::CancellationToken;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -42,7 +41,7 @@ fn engine(cache_dir: &Path) -> Engine {
   .unwrap()
 }
 
-fn drain(rx: &mut Receiver<PipelineEvent>) -> Vec<PipelineEvent> {
+fn drain(rx: &mut EventReceiver) -> Vec<PipelineEvent> {
   let mut out = Vec::new();
   while let Ok(event) = rx.try_recv() {
     out.push(event);
@@ -60,7 +59,7 @@ fn conditional_yaml() -> String {
 async fn gated_step_skipped(cli_args: Vec<(String, String)>) -> bool {
   let cache = tempfile::tempdir().unwrap();
   let eng = engine(cache.path());
-  let (tx, _rx) = channel(256);
+  let (tx, _rx) = event_channel();
   let pipeline = Pipeline::load(&eng, &manifest(&conditional_yaml()), opts(cli_args), &tx)
     .await
     .expect("load ok");
@@ -94,7 +93,7 @@ async fn http_plugins_report_download_progress_then_come_from_the_cache() {
   let cache = tempfile::tempdir().unwrap();
   let eng = engine(cache.path());
 
-  let (tx, mut rx) = channel(1024);
+  let (tx, mut rx) = event_channel();
   let first = Pipeline::load(&eng, &manifest(&yaml), opts(vec![]), &tx)
     .await
     .expect("download ok");
@@ -110,7 +109,7 @@ async fn http_plugins_report_download_progress_then_come_from_the_cache() {
   )));
   drop(first);
 
-  let (tx, mut rx) = channel(1024);
+  let (tx, mut rx) = event_channel();
   let second = Pipeline::load(&eng, &manifest(&yaml), opts(vec![]), &tx)
     .await
     .expect("cache hit ok");
@@ -136,7 +135,7 @@ async fn a_poisoned_plugin_stops_the_run_without_continue_on_error() {
   );
   let cache = tempfile::tempdir().unwrap();
   let eng = engine(cache.path());
-  let (tx, _rx) = channel(256);
+  let (tx, _rx) = event_channel();
   let pipeline = Pipeline::load(&eng, &manifest(&yaml), opts(vec![]), &tx)
     .await
     .expect("load ok");

@@ -1,8 +1,9 @@
 use crate::engine::Engine;
 use crate::pipeline::config::{ConfigDiagnostic, ConfigSource, Permissions, PipelineConfig, Span, parse_config};
+use crate::pipeline::events::EventSender;
 use crate::pipeline::expr::substitute_config;
 use crate::pipeline::manifest::PipelineManifest;
-use crate::pipeline::model::{ChannelSink, FlatStep};
+use crate::pipeline::model::FlatStep;
 use crate::pipeline::{IncompatiblePlugin, Pipeline, PipelineData, PipelineError, PipelineEvent, PipelineOptions};
 use crate::plugin::host::HostEventSink;
 use crate::plugin::permissions::uncovered_required;
@@ -14,7 +15,6 @@ use indexmap::IndexMap;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use tokio::sync::mpsc::Sender;
 use tokio::task::JoinSet;
 
 struct PluginRequest {
@@ -52,7 +52,7 @@ impl Pipeline {
     engine: &Engine,
     manifest: &PipelineManifest,
     opts: PipelineOptions,
-    events: &Sender<PipelineEvent>,
+    events: &EventSender,
   ) -> Result<Self, PipelineError> {
     let source = ConfigSource::new(&manifest.content, &manifest.file_name);
     let mut config = parse_config(source.yaml, source.name)?;
@@ -98,7 +98,7 @@ async fn describe_plugins(
   requests: Vec<PluginRequest>,
   working_dir: &Path,
   offline: bool,
-  events: &Sender<PipelineEvent>,
+  events: &EventSender,
 ) -> Result<IndexMap<String, DescribedPlugin>, PipelineError> {
   let declared: Vec<String> = requests.iter().map(|request| request.name.clone()).collect();
   let env_snapshot: Vec<(String, String)> = std::env::vars().collect();
@@ -121,7 +121,7 @@ async fn describe_plugins(
 
 async fn init_plugins(
   described: IndexMap<String, DescribedPlugin>,
-  events: &Sender<PipelineEvent>,
+  events: &EventSender,
 ) -> Result<IndexMap<String, LoadedPlugin>, PipelineError> {
   let declared: Vec<String> = described.keys().cloned().collect();
   let mut tasks = JoinSet::new();
@@ -165,7 +165,7 @@ async fn resolve_plugins(
   engine: &Engine,
   requests: Vec<PluginRequest>,
   offline: bool,
-  events: &Sender<PipelineEvent>,
+  events: &EventSender,
 ) -> Result<Vec<ResolvedPlugin>, PipelineError> {
   let declared: Vec<String> = requests.iter().map(|request| request.name.clone()).collect();
   let mut tasks = JoinSet::new();
@@ -208,18 +208,16 @@ async fn resolve_plugin(
   engine: &Engine,
   request: PluginRequest,
   offline: bool,
-  events: &Sender<PipelineEvent>,
+  events: &EventSender,
 ) -> Result<ResolvedPlugin, PipelineError> {
   let name = request.name.clone();
   let url = request.url.clone();
   let load_error = plugin_load_error(&name);
 
-  let _ = events
-    .send(PipelineEvent::PluginResolving {
-      name: name.clone(),
-      url: url.clone(),
-    })
-    .await;
+  events.send(PipelineEvent::PluginResolving {
+    name: name.clone(),
+    url: url.clone(),
+  });
 
   let source = url.parse::<PluginSource>().map_err(|e| load_error(e.to_string()))?;
   let options = ResolveOptions {
@@ -227,7 +225,7 @@ async fn resolve_plugin(
     tag_ttl: engine.tag_ttl(),
   };
   let report_progress = |received: u64, total: Option<u64>| {
-    let _ = events.try_send(PipelineEvent::PluginPullProgress {
+    events.offer(PipelineEvent::PluginPullProgress {
       name: name.clone(),
       received,
       total,
@@ -253,7 +251,7 @@ async fn describe_plugin(
   plugin: ResolvedPlugin,
   working_dir: PathBuf,
   env_snapshot: Vec<(String, String)>,
-  events: &Sender<PipelineEvent>,
+  events: &EventSender,
 ) -> Result<DescribedPlugin, PipelineError> {
   let ResolvedPlugin { request, bytes, cached } = plugin;
   let PluginRequest {
@@ -271,7 +269,7 @@ async fn describe_plugin(
     config_view: config_view.clone(),
     env_snapshot,
   };
-  let sink: Arc<dyn HostEventSink> = Arc::new(ChannelSink { events: events.clone() });
+  let sink: Arc<dyn HostEventSink> = Arc::new(events.clone());
 
   let mut instance = Plugin::instantiate(engine, &bytes, instance_config, sink)
     .await
@@ -290,7 +288,7 @@ async fn describe_plugin(
   })
 }
 
-async fn init_plugin(plugin: DescribedPlugin, events: &Sender<PipelineEvent>) -> Result<LoadedPlugin, PipelineError> {
+async fn init_plugin(plugin: DescribedPlugin, events: &EventSender) -> Result<LoadedPlugin, PipelineError> {
   let DescribedPlugin {
     name,
     mut instance,
@@ -310,13 +308,11 @@ async fn init_plugin(plugin: DescribedPlugin, events: &Sender<PipelineEvent>) ->
     .map(|middleware| middleware.name)
     .collect();
 
-  let _ = events
-    .send(PipelineEvent::PluginReady {
-      name: name.clone(),
-      version,
-      cached,
-    })
-    .await;
+  events.send(PipelineEvent::PluginReady {
+    name: name.clone(),
+    version,
+    cached,
+  });
 
   Ok(LoadedPlugin {
     name,

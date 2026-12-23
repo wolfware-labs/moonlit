@@ -5,8 +5,7 @@ use crate::{compat, render, signal};
 use moonlit_engine::engine::Engine;
 use moonlit_engine::engine::config::EngineSettings;
 use moonlit_engine::pipeline::manifest::PipelineManifest;
-use moonlit_engine::pipeline::{Pipeline, PipelineError, PipelineOptions, PipelineSummary};
-use tokio::sync::mpsc;
+use moonlit_engine::pipeline::{Pipeline, PipelineError, PipelineOptions, PipelineSummary, event_channel};
 use tokio_util::sync::CancellationToken;
 
 #[must_use]
@@ -86,7 +85,7 @@ async fn execute(
   cancel: CancellationToken,
   load_only: bool,
 ) -> Result<Option<PipelineSummary>, PipelineError> {
-  let (tx, mut rx) = mpsc::channel(256);
+  let (tx, mut rx) = event_channel();
 
   let consumer = tokio::spawn(async move {
     let mut renderer = renderer;

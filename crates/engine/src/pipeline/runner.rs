@@ -1,3 +1,4 @@
+use crate::pipeline::events::EventSender;
 use crate::pipeline::expr::{Value, evaluate_condition, evaluate_halt, substitute_config};
 use crate::pipeline::model::FlatStep;
 use crate::pipeline::{Pipeline, PipelineError, PipelineEvent, PipelineSummary, StepResult};
@@ -7,7 +8,6 @@ use crate::plugin::middleware::MiddlewareResult;
 use indexmap::IndexMap;
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
-use tokio::sync::mpsc::Sender;
 use tokio_util::sync::CancellationToken;
 
 const SEED_WARNING: &str = "No middlewares registered in the pipeline.";
@@ -35,7 +35,7 @@ struct Settled {
 }
 
 struct RunState {
-  events: Sender<PipelineEvent>,
+  events: EventSender,
   results: Vec<StepResult>,
   warnings: Vec<String>,
   poisoned: HashSet<String>,
@@ -44,11 +44,7 @@ struct RunState {
 }
 
 impl Pipeline {
-  pub async fn run(
-    mut self,
-    events: Sender<PipelineEvent>,
-    cancel: CancellationToken,
-  ) -> Result<PipelineSummary, PipelineError> {
+  pub async fn run(mut self, events: EventSender, cancel: CancellationToken) -> Result<PipelineSummary, PipelineError> {
     let started = Instant::now();
     let steps = std::mem::take(&mut self.steps);
     let total = steps.len();
@@ -61,26 +57,22 @@ impl Pipeline {
         failure = Some(PipelineError::Execution("Pipeline execution was cancelled.".to_string()));
         break;
       }
-      state
-        .emit(PipelineEvent::StepStarted {
-          index,
-          total,
-          stage: step.stage.clone(),
-          name: step.name.clone(),
-          run: format!("{}.{}", step.plugin, step.middleware),
-        })
-        .await;
+      state.events.send(PipelineEvent::StepStarted {
+        index,
+        total,
+        stage: step.stage.clone(),
+        name: step.name.clone(),
+        run: format!("{}.{}", step.plugin, step.middleware),
+      });
 
       match self.run_step(step, &mut state, &cancel).await {
         StepFlow::Continue => {}
         StepFlow::Halt => {
           halted = true;
-          state
-            .emit(PipelineEvent::PipelineHalted {
-              after_step: step.name.clone(),
-              halt_if: step.halt_if.clone().unwrap_or_default(),
-            })
-            .await;
+          state.events.send(PipelineEvent::PipelineHalted {
+            after_step: step.name.clone(),
+            halt_if: step.halt_if.clone().unwrap_or_default(),
+          });
           break;
         }
         StepFlow::Stop(error) => {
@@ -90,7 +82,7 @@ impl Pipeline {
       }
     }
 
-    state.finish(started, halted, failure).await
+    state.finish(started, halted, failure)
   }
 
   async fn run_step(&mut self, step: &FlatStep, state: &mut RunState, cancel: &CancellationToken) -> StepFlow {
@@ -98,20 +90,18 @@ impl Pipeline {
       let outcome = evaluate_condition(condition, &self.data);
       state.warnings.extend(outcome.warning.clone());
       if !outcome.value {
-        state
-          .emit(PipelineEvent::StepSkipped {
-            step: step.name.clone(),
-            condition: condition.clone(),
-          })
-          .await;
-        state.record(StepResult::skipped(&step.name, outcome.warning)).await;
+        state.events.send(PipelineEvent::StepSkipped {
+          step: step.name.clone(),
+          condition: condition.clone(),
+        });
+        state.record(StepResult::skipped(&step.name, outcome.warning));
         return StepFlow::Continue;
       }
     }
 
     if state.poisoned.contains(&step.plugin) {
       let message = format!("Plugin '{}' unavailable after an earlier failure in this run.", step.plugin);
-      state.record(StepResult::failed(&step.name, Duration::ZERO, &message)).await;
+      state.record(StepResult::failed(&step.name, Duration::ZERO, &message));
       return if step.continue_on_error {
         StepFlow::Continue
       } else {
@@ -125,31 +115,27 @@ impl Pipeline {
     state.any_executed = true;
     let started = Instant::now();
 
-    match self.execute(step, &config_json, cancel).await {
+    match self.execute(step, &config_json, &state.events, cancel).await {
       ExecOutcome::Cancelled => StepFlow::Stop(PipelineError::Execution(
         "Pipeline execution was cancelled by the user.".to_string(),
       )),
       ExecOutcome::TimedOut => {
         let timeout = self.step_timeout.expect("only a configured timeout can elapse");
         let message = format!("Step '{}' timed out after {:?}", step.name, timeout);
-        state
-          .record(StepResult::failed(&step.name, started.elapsed(), &message))
-          .await;
+        state.record(StepResult::failed(&step.name, started.elapsed(), &message));
         StepFlow::Stop(PipelineError::Execution(message))
       }
       ExecOutcome::Completed(result) => {
         let settled = self.settle(step, result, &mut state.poisoned);
         state.warnings.extend(settled.warnings.iter().cloned());
-        state
-          .record(StepResult {
-            name: step.name.clone(),
-            successful: settled.successful,
-            skipped: false,
-            duration: started.elapsed(),
-            error_message: settled.error_message.clone(),
-            warnings: settled.warnings,
-          })
-          .await;
+        state.record(StepResult {
+          name: step.name.clone(),
+          successful: settled.successful,
+          skipped: false,
+          duration: started.elapsed(),
+          error_message: settled.error_message.clone(),
+          warnings: settled.warnings,
+        });
 
         if !settled.successful && !step.continue_on_error {
           StepFlow::Stop(PipelineError::Execution(format!(
@@ -166,7 +152,15 @@ impl Pipeline {
     }
   }
 
-  async fn execute(&mut self, step: &FlatStep, config: &serde_json::Value, cancel: &CancellationToken) -> ExecOutcome {
+  /// Runs the step once the reader has room for its events. Cancellation ends the wait, which also
+  /// counts toward the step timeout.
+  async fn execute(
+    &mut self,
+    step: &FlatStep,
+    config: &serde_json::Value,
+    events: &EventSender,
+    cancel: &CancellationToken,
+  ) -> ExecOutcome {
     let context = ReleaseContext {
       working_directory: self.working_directory.display().to_string(),
       step_name: step.name.clone(),
@@ -176,6 +170,10 @@ impl Pipeline {
       .plugins
       .get_mut(&step.plugin)
       .expect("load resolves every plugin a step runs");
+    let middleware = async {
+      events.room().await;
+      instance.execute(&step.middleware, context, config).await
+    };
     let deadline = async move {
       match timeout {
         Some(duration) => tokio::time::sleep(duration).await,
@@ -186,7 +184,7 @@ impl Pipeline {
     tokio::select! {
       biased;
       () = cancel.cancelled() => ExecOutcome::Cancelled,
-      result = instance.execute(&step.middleware, context, config) => ExecOutcome::Completed(result),
+      result = middleware => ExecOutcome::Completed(result),
       () = deadline => ExecOutcome::TimedOut,
     }
   }
@@ -257,7 +255,7 @@ impl Pipeline {
 
 impl RunState {
   #[must_use]
-  fn new(events: Sender<PipelineEvent>) -> Self {
+  fn new(events: EventSender) -> Self {
     Self {
       events,
       results: Vec::new(),
@@ -268,22 +266,16 @@ impl RunState {
     }
   }
 
-  async fn emit(&self, event: PipelineEvent) {
-    let _ = self.events.send(event).await;
-  }
-
-  async fn record(&mut self, result: StepResult) {
+  fn record(&mut self, result: StepResult) {
     self.successful &= result.successful;
-    self
-      .emit(PipelineEvent::StepFinished {
-        step: result.name.clone(),
-        result: result.clone(),
-      })
-      .await;
+    self.events.send(PipelineEvent::StepFinished {
+      step: result.name.clone(),
+      result: result.clone(),
+    });
     self.results.push(result);
   }
 
-  async fn finish(
+  fn finish(
     mut self,
     started: Instant,
     halted: bool,
@@ -299,11 +291,9 @@ impl RunState {
       total_duration: started.elapsed(),
       warnings: std::mem::take(&mut self.warnings),
     };
-    self
-      .emit(PipelineEvent::PipelineFinished {
-        summary: summary.clone(),
-      })
-      .await;
+    self.events.send(PipelineEvent::PipelineFinished {
+      summary: summary.clone(),
+    });
 
     match failure {
       Some(error) => Err(error),
