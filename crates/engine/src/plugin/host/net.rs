@@ -106,3 +106,22 @@ impl WasiHttpHooks for AllowlistHooks {
     })
   }
 }
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn only_https_uses_machine_trust() {
+    for scheme in [Some(&Scheme::HTTP), None] {
+      let config = tls_config(scheme).unwrap();
+      assert!(Arc::ptr_eq(&config, &NO_TRUST), "expected NO_TRUST for {scheme:?}");
+    }
+
+    let https = tls_config(Some(&Scheme::HTTPS));
+    match MACHINE_TRUST.as_ref() {
+      Ok(expected) => assert!(Arc::ptr_eq(&https.unwrap(), expected)),
+      Err(_) => assert!(https.is_err()),
+    }
+  }
+}
