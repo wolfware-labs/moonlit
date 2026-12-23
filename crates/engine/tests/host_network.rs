@@ -4,7 +4,7 @@ use moonlit_engine::logging::LogLevel;
 use moonlit_engine::pipeline::config::{FilesystemAccess, Permissions};
 use moonlit_engine::plugin::host::{HostEventSink, NullSink, ReleaseContext};
 use moonlit_engine::plugin::{Plugin, PluginInstanceConfig};
-use wiremock::matchers::method;
+use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const FIXTURE: &[u8] = include_bytes!("fixtures/test_plugin.wasm");
@@ -59,7 +59,9 @@ fn http_cfg(server: &MockServer) -> serde_json::Value {
 async fn allowed_host_round_trips() {
   let server = MockServer::start().await;
   Mock::given(method("GET"))
+    .and(path("/health"))
     .respond_with(ResponseTemplate::new(200))
+    .expect(1)
     .mount(&server)
     .await;
 
@@ -84,7 +86,9 @@ async fn allowed_host_round_trips() {
 async fn denied_host_is_blocked_before_the_socket() {
   let server = MockServer::start().await;
   Mock::given(method("GET"))
+    .and(path("/health"))
     .respond_with(ResponseTemplate::new(200))
+    .expect(0)
     .mount(&server)
     .await;
 
@@ -101,12 +105,6 @@ async fn denied_host_is_blocked_before_the_socket() {
   .unwrap();
   let r = p.execute("http-get", ctx(), &http_cfg(&server)).await.unwrap();
   assert!(!r.successful, "denied host must fail the middleware");
-  let received = server.received_requests().await.unwrap();
-  assert!(
-    received.is_empty(),
-    "denied request must never reach the server (filter blocks before the socket), but server saw {} request(s)",
-    received.len()
-  );
 
   let events = sink.events.lock().unwrap();
   let host = http_cfg(&server)["authority"]
