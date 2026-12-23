@@ -131,7 +131,7 @@ fn cancel_running_step(c: &mut Criterion) {
       },
       |(mut child, mut lines, dirs)| {
         rt.block_on(async {
-          sleeping::interrupt(child.id().unwrap());
+          isolated::interrupt(child.id().unwrap());
           timeout(LIMIT, async {
             let mut notice = false;
             while let Some(line) = lines.next_line().await.unwrap() {

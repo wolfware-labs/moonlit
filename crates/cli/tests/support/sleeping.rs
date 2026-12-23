@@ -15,8 +15,3 @@ pub fn sleeping_release(name: &str) -> (TempDir, PathBuf) {
   .unwrap();
   (dir, release)
 }
-
-pub fn interrupt(id: u32) {
-  let pid = libc::pid_t::try_from(id).unwrap();
-  assert_eq!(unsafe { libc::kill(pid, libc::SIGINT) }, 0);
-}
