@@ -1,15 +1,18 @@
 use std::future::{pending, ready};
 use std::io::{self, Write};
 use std::sync::mpsc;
+use std::time::Duration;
 
 use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
 use moonlit::render::Header;
 use moonlit::render::json::JsonRenderer;
 use moonlit::render::output::Output;
+use moonlit::signal::spawn_watcher;
 use moonlit_engine::logging::LogLevel;
 use moonlit_engine::pipeline::{EventReceiver, event_channel};
 use moonlit_engine::plugin::host::HostEventSink;
 use tokio::runtime::Builder;
+use tokio_util::sync::CancellationToken;
 
 #[cfg(unix)]
 #[path = "../tests/support/fixtures.rs"]
@@ -94,7 +97,6 @@ fn wait_after_stop(c: &mut Criterion) {
 #[cfg(unix)]
 fn cancel_running_step(c: &mut Criterion) {
   use std::process::Stdio;
-  use std::time::Duration;
   use tokio::io::{AsyncBufReadExt, BufReader};
   use tokio::process::Command;
   use tokio::time::timeout;
@@ -150,8 +152,34 @@ fn cancel_running_step(c: &mut Criterion) {
   });
 }
 
+/// Runs last, because from here on Ctrl-C no longer ends this process.
+fn watch_for_ctrl_c(c: &mut Criterion) {
+  let runtime = || Builder::new_current_thread().enable_all().build().unwrap();
+  let ended = runtime().block_on(async {
+    let notice = spawn_watcher(CancellationToken::new());
+    tokio::time::timeout(Duration::from_millis(100), notice.printed()).await
+  });
+  assert!(ended.is_err(), "the watcher ended at once, so it never listened");
+  c.bench_function("watch_for_ctrl_c", |b| {
+    b.iter_batched(
+      runtime,
+      |rt| {
+        let notice = rt.block_on(async { spawn_watcher(CancellationToken::new()) });
+        (rt, notice)
+      },
+      BatchSize::NumIterations(16),
+    );
+  });
+}
+
 #[cfg(unix)]
-criterion_group!(benches, print_log_lines, wait_after_stop, cancel_running_step);
+criterion_group!(
+  benches,
+  print_log_lines,
+  wait_after_stop,
+  cancel_running_step,
+  watch_for_ctrl_c
+);
 #[cfg(not(unix))]
-criterion_group!(benches, print_log_lines, wait_after_stop);
+criterion_group!(benches, print_log_lines, wait_after_stop, watch_for_ctrl_c);
 criterion_main!(benches);

@@ -1,4 +1,4 @@
-use std::io::{Write, stderr};
+use std::io::{self, Write, stderr};
 use std::time::Duration;
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
@@ -31,17 +31,18 @@ impl Notice {
   }
 }
 
-/// Cancels `cancel` on the first Ctrl-C and ends the process on the second.
+/// Cancels `cancel` on the first Ctrl-C and ends the process on the second. A Ctrl-C counts from the moment this returns.
 #[must_use]
 pub fn spawn_watcher(cancel: CancellationToken) -> Notice {
   let (printed, notice) = oneshot::channel();
   let mut printed = Some(printed);
+  let interrupts = interrupts();
   tokio::spawn(async move {
+    let Ok(mut interrupts) = interrupts else {
+      return;
+    };
     let mut count = 0u32;
-    loop {
-      if tokio::signal::ctrl_c().await.is_err() {
-        return;
-      }
+    while interrupts.recv().await.is_some() {
       count += 1;
       match decide(count) {
         SignalAction::Cancel => {
@@ -58,6 +59,16 @@ pub fn spawn_watcher(cancel: CancellationToken) -> Notice {
     }
   });
   Notice(notice)
+}
+
+#[cfg(unix)]
+fn interrupts() -> io::Result<tokio::signal::unix::Signal> {
+  tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())
+}
+
+#[cfg(windows)]
+fn interrupts() -> io::Result<tokio::signal::windows::CtrlC> {
+  tokio::signal::windows::ctrl_c()
 }
 
 #[cfg(test)]
