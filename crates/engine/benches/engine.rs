@@ -5,7 +5,7 @@ use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
 use moonlit_engine::engine::Engine;
 use moonlit_engine::engine::config::EngineSettings;
 use moonlit_engine::pipeline::config::{FilesystemAccess, Permissions, parse_config};
-use moonlit_engine::plugin::host::{HostEventSink, NullSink, ReleaseContext, drive_relative};
+use moonlit_engine::plugin::host::{HostEventSink, NullSink, ReleaseContext, drive_relative, load_machine_trust};
 use moonlit_engine::plugin::permissions::{DeclaredPermission, PermissionKind, uncovered_required};
 use moonlit_engine::plugin::{Plugin, PluginInstanceConfig};
 use tokio::runtime::Runtime;
@@ -143,6 +143,13 @@ fn plugin_http_get(c: &mut Criterion) {
   });
 }
 
+/// Loads the certificates of the machine it runs on, so compare its results only on one machine.
+fn load_machine_certificates(c: &mut Criterion) {
+  c.bench_function("load_machine_certificates", |b| {
+    b.iter(|| load_machine_trust().expect("the machine has certificate authorities"));
+  });
+}
+
 fn declaration(kind: PermissionKind, values: &[&str], optional: bool) -> DeclaredPermission {
   DeclaredPermission {
     kind,
@@ -192,6 +199,7 @@ criterion_group!(
   load_plugin,
   execute_middleware,
   plugin_http_get,
+  load_machine_certificates,
   check_grants,
   exec_program_checks
 );

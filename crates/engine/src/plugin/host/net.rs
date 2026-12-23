@@ -14,12 +14,9 @@ use std::future::Future;
 use std::sync::{Arc, LazyLock};
 use wasmtime_wasi_http::{Error, RequestOptions, WasiBody, WasiHttpHooks, default_send_request_with_tls_config};
 
-/// Trusts the machine's certificate authorities, as the engine's own downloads do. Loading them fails on a machine that
-/// has none.
-static MACHINE_TRUST: LazyLock<Result<Arc<ClientConfig>, rustls::Error>> = LazyLock::new(|| {
-  let config = tls_client().with_platform_verifier()?.with_no_client_auth();
-  Ok(Arc::new(config))
-});
+/// Trusts the machine's certificate authorities, as the engine's own downloads do. Loaded once, at the first request
+/// that needs them.
+static MACHINE_TRUST: LazyLock<Result<Arc<ClientConfig>, rustls::Error>> = LazyLock::new(load_machine_trust);
 
 /// Trusts no server. A plain HTTP request also has to pass a TLS configuration, and must work on a machine without
 /// certificate authorities.
@@ -35,6 +32,13 @@ fn tls_client() -> ConfigBuilder<ClientConfig, WantsVerifier> {
   ClientConfig::builder_with_provider(Arc::new(aws_lc_rs::default_provider()))
     .with_safe_default_protocol_versions()
     .expect("the provider supports rustls's default TLS versions")
+}
+
+/// Loads the machine's certificate authorities, which on Linux reads them from disk. Fails on a machine that has none.
+/// Public for the benchmark; requests share the copy in `MACHINE_TRUST`.
+pub fn load_machine_trust() -> Result<Arc<ClientConfig>, rustls::Error> {
+  let config = tls_client().with_platform_verifier()?.with_no_client_auth();
+  Ok(Arc::new(config))
 }
 
 fn tls_config(scheme: Option<&Scheme>) -> Result<Arc<ClientConfig>, Error> {
