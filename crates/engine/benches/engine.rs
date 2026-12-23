@@ -9,6 +9,8 @@ use moonlit_engine::plugin::host::{HostEventSink, NullSink, ReleaseContext, driv
 use moonlit_engine::plugin::permissions::{DeclaredPermission, PermissionKind, uncovered_required};
 use moonlit_engine::plugin::{Plugin, PluginInstanceConfig};
 use tokio::runtime::Runtime;
+use wiremock::matchers::method;
+use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const FIXTURE: &[u8] = include_bytes!("../tests/fixtures/test_plugin.wasm");
 
@@ -106,6 +108,41 @@ fn execute_middleware(c: &mut Criterion) {
   }
 }
 
+fn plugin_http_get(c: &mut Criterion) {
+  let rt = Runtime::new().expect("tokio runtime");
+  let (engine, _cache) = engine();
+  let server = rt.block_on(async {
+    let server = MockServer::builder().disable_request_recording().start().await;
+    Mock::given(method("GET"))
+      .respond_with(ResponseTemplate::new(200))
+      .mount(&server)
+      .await;
+    server
+  });
+  let mut instance = rt
+    .block_on(Plugin::instantiate(&engine, FIXTURE, instance_config(), Arc::new(NullSink)))
+    .expect("instantiate");
+  rt.block_on(instance.init(&serde_json::json!({}))).expect("init");
+  let config = serde_json::json!({ "scheme": "http", "authority": server.address().to_string(), "path": "/" });
+  let context = ReleaseContext {
+    working_directory: "/work".to_string(),
+    step_name: "fetch".to_string(),
+  };
+  c.bench_function("plugin_http_get", |b| {
+    b.iter_batched(
+      || context.clone(),
+      |ctx| {
+        let result = rt
+          .block_on(instance.execute("http-get", ctx, black_box(&config)))
+          .expect("execute");
+        assert!(result.successful, "{:?}", result.error_message);
+        result
+      },
+      BatchSize::SmallInput,
+    );
+  });
+}
+
 fn declaration(kind: PermissionKind, values: &[&str], optional: bool) -> DeclaredPermission {
   DeclaredPermission {
     kind,
@@ -154,6 +191,7 @@ criterion_group!(
   parse_release_config,
   load_plugin,
   execute_middleware,
+  plugin_http_get,
   check_grants,
   exec_program_checks
 );
