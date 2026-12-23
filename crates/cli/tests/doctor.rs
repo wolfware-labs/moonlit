@@ -1,3 +1,5 @@
+#[path = "support/fixtures.rs"]
+mod fixtures;
 #[path = "support/isolated.rs"]
 mod isolated;
 #[path = "support/oci_mock.rs"]
@@ -7,8 +9,8 @@ mod oci_mock;
 mod terminal;
 
 use std::fs;
-use std::path::{Path, PathBuf};
 
+use fixtures::{fixture_bytes, fixture_url};
 use predicates::str::contains;
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -17,16 +19,6 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const OLD_WORLD: &str = "moonlit:plugin@0.3.0";
 const WORLD: &str = "moonlit:plugin@0.4.0";
-
-fn fixture_path(name: &str) -> PathBuf {
-  Path::new(env!("CARGO_MANIFEST_DIR"))
-    .join("../engine/tests/fixtures")
-    .join(name)
-}
-
-fn file_url(name: &str) -> String {
-  format!("file://{}", fixture_path(name).display())
-}
 
 async fn mount(server: &MockServer, markers: &[&str], data: Value) {
   let mut mock = Mock::given(method("POST")).and(path("/graphql"));
@@ -58,7 +50,7 @@ async fn registry(versions: &[(&str, &str, &str)]) -> MockServer {
       } }),
     )
     .await;
-    let wasm = fs::read(fixture_path(fixture_name)).unwrap();
+    let wasm = fixture_bytes(fixture_name);
     oci_mock::serve_plugin(&server, "acme/test-plugin", version, &wasm, world).await;
   }
   server
@@ -117,7 +109,7 @@ fn entry(name: &str, url: &str, permissions: &str) -> String {
 fn doctor_all_clear() {
   let project = Project::new(&entry(
     "test-plugin",
-    &file_url("test_plugin.wasm"),
+    &fixture_url("test_plugin.wasm"),
     "    permissions:\n      network: [\"api.example.com\"]\n",
   ));
   let before = project.release();
@@ -133,7 +125,7 @@ fn doctor_all_clear() {
 
 #[test]
 fn doctor_fixes_missing_grant_with_yes() {
-  let project = Project::new(&entry("test-plugin", &file_url("test_plugin.wasm"), ""));
+  let project = Project::new(&entry("test-plugin", &fixture_url("test_plugin.wasm"), ""));
   let before = project.release();
 
   project
@@ -185,8 +177,8 @@ async fn doctor_moves_incompatible_plugin() {
 #[test]
 fn doctor_reports_unfixable_exit_1() {
   let plugins = [
-    entry("test-plugin", &file_url("test_plugin_v0_3.wasm"), ""),
-    entry("gone", &file_url("does_not_exist.wasm"), ""),
+    entry("test-plugin", &fixture_url("test_plugin_v0_3.wasm"), ""),
+    entry("gone", &fixture_url("does_not_exist.wasm"), ""),
   ]
   .concat();
   let project = Project::new(&plugins);
@@ -216,7 +208,7 @@ async fn doctor_fixes_two_plugins_in_one_write() {
   ])
   .await;
   let plugins = [
-    entry("test-plugin", &file_url("test_plugin.wasm"), ""),
+    entry("test-plugin", &fixture_url("test_plugin.wasm"), ""),
     oci_entry(&server, "sample", "0.3.0"),
   ]
   .concat();
@@ -289,10 +281,10 @@ async fn doctor_reports_a_registry_error_as_unfixed_and_fixes_the_rest() {
     .respond_with(ResponseTemplate::new(500))
     .mount(&server)
     .await;
-  let wasm = fs::read(fixture_path("test_plugin_v0_3.wasm")).unwrap();
+  let wasm = fixture_bytes("test_plugin_v0_3.wasm");
   oci_mock::serve_plugin(&server, "acme/test-plugin", "0.3.0", &wasm, OLD_WORLD).await;
   let plugins = [
-    entry("granted", &file_url("test_plugin.wasm"), ""),
+    entry("granted", &fixture_url("test_plugin.wasm"), ""),
     oci_entry(&server, "test-plugin", "0.3.0"),
   ]
   .concat();
@@ -332,10 +324,10 @@ async fn doctor_reports_a_target_it_cannot_fetch_and_fixes_the_rest() {
     )
     .await;
   }
-  let wasm = fs::read(fixture_path("test_plugin_v0_3.wasm")).unwrap();
+  let wasm = fixture_bytes("test_plugin_v0_3.wasm");
   oci_mock::serve_plugin(&server, "acme/test-plugin", "0.3.0", &wasm, OLD_WORLD).await;
   let plugins = [
-    entry("granted", &file_url("test_plugin.wasm"), ""),
+    entry("granted", &fixture_url("test_plugin.wasm"), ""),
     oci_entry(&server, "test-plugin", "0.3.0"),
   ]
   .concat();
@@ -361,7 +353,7 @@ async fn doctor_reports_a_target_it_cannot_fetch_and_fixes_the_rest() {
 fn doctor_screen_lists_only_new_permissions() {
   let project = Project::new(&entry(
     "test-plugin",
-    &file_url("test_plugin.wasm"),
+    &fixture_url("test_plugin.wasm"),
     "    permissions:\n      exec: [\"git\"]\n",
   ));
 
@@ -382,7 +374,7 @@ async fn doctor_gives_the_rebuild_hint_when_the_host_is_not_a_moonlit_registry()
     .respond_with(ResponseTemplate::new(404))
     .mount(&server)
     .await;
-  let wasm = fs::read(fixture_path("test_plugin_v0_3.wasm")).unwrap();
+  let wasm = fixture_bytes("test_plugin_v0_3.wasm");
   oci_mock::serve_plugin(&server, "acme/test-plugin", "0.3.0", &wasm, OLD_WORLD).await;
   let project = Project::new(&oci_entry(&server, "test-plugin", "0.3.0"));
   let before = project.release();
@@ -413,10 +405,10 @@ async fn doctor_names_the_status_of_a_registry_that_refuses_anonymous_graphql_an
     .respond_with(ResponseTemplate::new(401))
     .mount(&server)
     .await;
-  let wasm = fs::read(fixture_path("test_plugin_v0_3.wasm")).unwrap();
+  let wasm = fixture_bytes("test_plugin_v0_3.wasm");
   oci_mock::serve_plugin(&server, "acme/test-plugin", "0.3.0", &wasm, OLD_WORLD).await;
   let plugins = [
-    entry("granted", &file_url("test_plugin.wasm"), ""),
+    entry("granted", &fixture_url("test_plugin.wasm"), ""),
     oci_entry(&server, "test-plugin", "0.3.0"),
   ]
   .concat();
@@ -457,7 +449,7 @@ async fn doctor_leaves_a_digest_pinned_plugin_alone_and_says_how_to_move_it() {
     ("0.4.0", "pdk_sample.wasm", WORLD),
   ])
   .await;
-  let wasm = fs::read(fixture_path("test_plugin_v0_3.wasm")).unwrap();
+  let wasm = fixture_bytes("test_plugin_v0_3.wasm");
   let digest = oci_mock::serve_plugin(&server, "acme/test-plugin", "0.3.0", &wasm, OLD_WORLD).await;
   let plugins = [
     entry(
@@ -465,7 +457,7 @@ async fn doctor_leaves_a_digest_pinned_plugin_alone_and_says_how_to_move_it() {
       &format!("oci://{}/acme/test-plugin@{digest}", server.address()),
       "",
     ),
-    entry("granted", &file_url("test_plugin.wasm"), ""),
+    entry("granted", &fixture_url("test_plugin.wasm"), ""),
   ]
   .concat();
   let project = Project::new(&plugins);
@@ -492,7 +484,7 @@ fn doctor_exits_3_when_the_plugin_url_cannot_be_reached() {
   };
   let plugins = [
     entry("test-plugin", &format!("oci://127.0.0.1:{port}/acme/test-plugin:0.3.0"), ""),
-    entry("granted", &file_url("test_plugin.wasm"), ""),
+    entry("granted", &fixture_url("test_plugin.wasm"), ""),
   ]
   .concat();
   let project = Project::new(&plugins);
@@ -516,7 +508,7 @@ fn doctor_reports_an_unreachable_direct_url_and_fixes_the_rest() {
   };
   let plugins = [
     entry("test-plugin", &format!("http://127.0.0.1:{port}/plugin.wasm"), ""),
-    entry("granted", &file_url("test_plugin.wasm"), ""),
+    entry("granted", &fixture_url("test_plugin.wasm"), ""),
   ]
   .concat();
   let project = Project::new(&plugins);
@@ -541,7 +533,7 @@ async fn doctor_reports_a_plugin_url_answering_500_and_fixes_the_rest() {
     .await;
   let plugins = [
     entry("test-plugin", &format!("{}/plugin.wasm", server.uri()), ""),
-    entry("granted", &file_url("test_plugin.wasm"), ""),
+    entry("granted", &fixture_url("test_plugin.wasm"), ""),
   ]
   .concat();
   let project = Project::new(&plugins);
@@ -572,7 +564,7 @@ async fn doctor_reports_a_move_target_whose_registry_answers_500_and_fixes_the_r
     )
     .await;
   }
-  let wasm = fs::read(fixture_path("test_plugin_v0_3.wasm")).unwrap();
+  let wasm = fixture_bytes("test_plugin_v0_3.wasm");
   oci_mock::serve_plugin(&server, "acme/test-plugin", "0.3.0", &wasm, OLD_WORLD).await;
   Mock::given(method("GET"))
     .and(path("/v2/acme/test-plugin/manifests/0.4.0"))
@@ -580,7 +572,7 @@ async fn doctor_reports_a_move_target_whose_registry_answers_500_and_fixes_the_r
     .mount(&server)
     .await;
   let plugins = [
-    entry("granted", &file_url("test_plugin.wasm"), ""),
+    entry("granted", &fixture_url("test_plugin.wasm"), ""),
     oci_entry(&server, "test-plugin", "0.3.0"),
   ]
   .concat();
@@ -629,19 +621,19 @@ fn output_of(assert: &assert_cmd::assert::Assert) -> String {
 #[test]
 fn doctor_prints_a_plugin_name_with_escape_codes_as_visible_text() {
   let healthy = evil_project(
-    &file_url("test_plugin.wasm"),
+    &fixture_url("test_plugin.wasm"),
     "    permissions:\n      network: [\"api.example.com\"]\n",
   );
   let stdout = stdout_of(&healthy.doctor(&[]).success());
   assert!(!stdout.contains('\u{1b}'), "{stdout:?}");
   assert!(stdout.contains("✓ evil\\x1b[2K"), "{stdout:?}");
 
-  let broken = evil_project(&file_url("does_not_exist.wasm"), "");
+  let broken = evil_project(&fixture_url("does_not_exist.wasm"), "");
   let stdout = stdout_of(&broken.doctor(&[]).code(1));
   assert!(!stdout.contains('\u{1b}'), "{stdout:?}");
   assert!(stdout.contains("✗ evil\\x1b[2K: "), "{stdout:?}");
 
-  let granted = evil_project(&file_url("test_plugin.wasm"), "");
+  let granted = evil_project(&fixture_url("test_plugin.wasm"), "");
   let stdout = stdout_of(&granted.doctor(&["--yes"]).success());
   assert!(!stdout.contains('\u{1b}'), "{stdout:?}");
   assert!(stdout.contains("evil\\x1b[2K: permissions granted"), "{stdout:?}");
@@ -649,7 +641,7 @@ fn doctor_prints_a_plugin_name_with_escape_codes_as_visible_text() {
 
 #[test]
 fn doctor_grant_only_fix_keeps_the_url_line_as_written() {
-  let url_line = format!("    url: '{}'  # pinned\n", file_url("test_plugin.wasm"));
+  let url_line = format!("    url: '{}'  # pinned\n", fixture_url("test_plugin.wasm"));
   let project = Project::new(&format!("  - name: test-plugin\n{url_line}"));
 
   project.doctor(&["--yes"]).success();
@@ -662,7 +654,7 @@ fn doctor_grant_only_fix_keeps_the_url_line_as_written() {
 #[cfg(unix)]
 #[test]
 fn doctor_on_a_terminal_asks_before_writing() {
-  let project = Project::new(&entry("test-plugin", &file_url("test_plugin.wasm"), ""));
+  let project = Project::new(&entry("test-plugin", &fixture_url("test_plugin.wasm"), ""));
   let before = project.release();
 
   let (output, _) = project.doctor_on_terminal(&[], b"n");
@@ -682,7 +674,7 @@ fn doctor_on_a_terminal_asks_before_writing() {
 fn doctor_names_the_release_file_as_given() {
   let project = Project::new(&entry(
     "test-plugin",
-    &file_url("test_plugin.wasm"),
+    &fixture_url("test_plugin.wasm"),
     "    permissions:\n      network: [\"api.example.com\"]\n",
   ));
 
@@ -727,7 +719,7 @@ async fn doctor_reports_a_move_target_that_is_still_incompatible() {
 async fn doctor_exits_3_when_the_registry_goes_away_after_the_plugin_was_cached() {
   let server = MockServer::builder().start().await;
   mount(&server, &["query versions("], json!({ "package": { "versions": [] } })).await;
-  let wasm = fs::read(fixture_path("test_plugin_v0_3.wasm")).unwrap();
+  let wasm = fixture_bytes("test_plugin_v0_3.wasm");
   oci_mock::serve_plugin(&server, "acme/test-plugin", "0.3.0", &wasm, OLD_WORLD).await;
   let project = Project::new(&oci_entry(&server, "test-plugin", "0.3.0"));
   let before = project.release();
@@ -751,7 +743,7 @@ async fn doctor_exits_3_when_the_registry_goes_away_after_the_plugin_was_cached(
 #[cfg(unix)]
 #[test]
 fn doctor_on_a_terminal_shows_the_screen_and_the_diff_on_the_terminal_before_the_question() {
-  let project = Project::new(&entry("test-plugin", &file_url("test_plugin.wasm"), ""));
+  let project = Project::new(&entry("test-plugin", &fixture_url("test_plugin.wasm"), ""));
 
   let (output, screen) = project.doctor_on_terminal(&[], b"y");
 

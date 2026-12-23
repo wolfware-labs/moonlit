@@ -1,30 +1,24 @@
 //! What reaches a reader that is slower than the plugins of a run.
 
+#[path = "support/fixtures.rs"]
+mod fixtures;
 #[path = "support/isolated.rs"]
 mod isolated;
 
 use std::io::{BufRead, BufReader};
-use std::path::Path;
 use std::process::{Child, Stdio};
 use std::time::Duration;
 
+use fixtures::fixture_url;
 use serde_json::Value;
 use tempfile::TempDir;
 
 const LINES: usize = 20_000;
 
-fn fixture_wasm_url() -> String {
-  let p = Path::new(env!("CARGO_MANIFEST_DIR"))
-    .join("../engine/tests/fixtures/test_plugin_logs.wasm")
-    .canonicalize()
-    .expect("fixture wasm exists");
-  format!("file://{}", p.display())
-}
-
 fn run_of_a_logging_step() -> String {
   format!(
     "plugins:\n  - name: tp\n    url: {}\n    permissions:\n      network: [api.example.com]\nstages:\n  build:\n    - name: s1\n      run: tp.log-lines\n      config:\n        logLines: '{LINES}'\n",
-    fixture_wasm_url()
+    fixture_url("test_plugin_logs.wasm")
   )
 }
 
@@ -92,7 +86,7 @@ fn a_late_reader_gets_every_line_a_step_logs() {
 fn a_late_reader_gets_every_line_a_dry_run_logs_while_it_loads() {
   let yaml = format!(
     "plugins:\n  - name: tp\n    url: {}\n    permissions:\n      network: [api.example.com]\n    config:\n      logLines: '{LINES}'\nstages:\n  build:\n    - name: s1\n      run: tp.log-lines\n",
-    fixture_wasm_url()
+    fixture_url("test_plugin_logs.wasm")
   );
   let (events, code) = read_late(&yaml, &["run", "--output", "json", "--dry-run"]);
   assert_eq!(logged(&events).len(), LINES);

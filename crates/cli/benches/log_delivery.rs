@@ -12,6 +12,9 @@ use moonlit_engine::plugin::host::HostEventSink;
 use tokio::runtime::Builder;
 
 #[cfg(unix)]
+#[path = "../tests/support/fixtures.rs"]
+mod fixtures;
+#[cfg(unix)]
 #[path = "../tests/support/isolated.rs"]
 mod isolated;
 #[cfg(unix)]

@@ -1,23 +1,18 @@
+#[path = "support/fixtures.rs"]
+mod fixtures;
 #[path = "support/isolated.rs"]
 mod isolated;
 
 use std::fs;
 use std::path::Path;
 
+use fixtures::fixture_url;
 use tempfile::tempdir;
-
-fn fixture_wasm_url() -> String {
-  let p = Path::new(env!("CARGO_MANIFEST_DIR"))
-    .join("../engine/tests/fixtures/test_plugin.wasm")
-    .canonicalize()
-    .expect("fixture wasm exists");
-  format!("file://{}", p.display())
-}
 
 fn write_release(dir: &Path, middleware: &str) {
   let yaml = format!(
     "name: demo\nplugins:\n  - name: tp\n    url: {}\n    permissions:\n      network: [api.example.com]\nstages:\n  build:\n    - name: s1\n      run: tp.{middleware}\n",
-    fixture_wasm_url()
+    fixture_url("test_plugin.wasm")
   );
   fs::write(dir.join("release.yml"), yaml).unwrap();
 }

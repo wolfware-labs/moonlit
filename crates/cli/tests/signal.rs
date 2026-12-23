@@ -1,5 +1,7 @@
 #![cfg(unix)]
 
+#[path = "support/fixtures.rs"]
+mod fixtures;
 #[path = "support/isolated.rs"]
 mod isolated;
 #[path = "support/sleeping.rs"]

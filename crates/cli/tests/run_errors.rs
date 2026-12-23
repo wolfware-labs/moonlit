@@ -1,8 +1,11 @@
+#[path = "support/fixtures.rs"]
+mod fixtures;
 #[path = "support/isolated.rs"]
 mod isolated;
 #[path = "support/oci_mock.rs"]
 mod oci_mock;
 
+use fixtures::{fixture_bytes, fixture_url};
 use predicates::str::contains;
 use serde_json::{Value, json};
 use std::path::Path;
@@ -11,15 +14,6 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const OLD_WORLD: &str = "moonlit:plugin@0.3.0";
 const WORLD: &str = "moonlit:plugin@0.4.0";
-
-fn fixture(name: &str) -> Vec<u8> {
-  std::fs::read(
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-      .join("../engine/tests/fixtures")
-      .join(name),
-  )
-  .expect("fixture exists")
-}
 
 async fn mount(server: &MockServer, markers: &[&str], data: Value) {
   let mut mock = Mock::given(method("POST")).and(path("/graphql"));
@@ -62,9 +56,10 @@ async fn registry_with_versions(compatible: &[&str], broken: &[&str]) -> MockSer
     )
     .await;
   }
+  let wasm = fixture_bytes("test_plugin_v0_3.wasm");
   for repo in ["acme/old-a", "acme/old-b"] {
     for tag in ["1.0.0", "latest"] {
-      oci_mock::serve_plugin(&server, repo, tag, &fixture("test_plugin_v0_3.wasm"), OLD_WORLD).await;
+      oci_mock::serve_plugin(&server, repo, tag, &wasm, OLD_WORLD).await;
     }
   }
   server
@@ -96,14 +91,6 @@ fn oci_release_tagged(dir: &Path, server: &MockServer, tag: &str) {
   std::fs::write(dir.join("release.yml"), yaml).unwrap();
 }
 
-fn fixture_wasm_url() -> String {
-  let p = Path::new(env!("CARGO_MANIFEST_DIR"))
-    .join("../engine/tests/fixtures/test_plugin.wasm")
-    .canonicalize()
-    .expect("fixture wasm exists");
-  format!("file://{}", p.display())
-}
-
 fn unwrapped_stderr(output: &std::process::Output) -> String {
   String::from_utf8_lossy(&output.stderr)
     .split_whitespace()
@@ -115,7 +102,7 @@ fn unwrapped_stderr(output: &std::process::Output) -> String {
 fn write_release(path: &Path) {
   let yaml = format!(
     "name: demo\nplugins:\n  - name: tp\n    url: {}\n    permissions:\n      network: [api.example.com]\nstages:\n  build:\n    - name: s1\n      run: tp.log-and-output\n  other:\n    - name: s2\n      run: tp.log-and-output\n",
-    fixture_wasm_url()
+    fixture_url("test_plugin.wasm")
   );
   std::fs::write(path, yaml).unwrap();
 }
@@ -341,8 +328,9 @@ async fn oci_host_that_is_not_a_moonlit_registry_gets_the_rebuild_hint() {
     .respond_with(ResponseTemplate::new(404))
     .mount(&server)
     .await;
-  oci_mock::serve_plugin(&server, "acme/old-a", "1.0.0", &fixture("test_plugin_v0_3.wasm"), OLD_WORLD).await;
-  oci_mock::serve_plugin(&server, "acme/old-b", "1.0.0", &fixture("test_plugin_v0_3.wasm"), OLD_WORLD).await;
+  let wasm = fixture_bytes("test_plugin_v0_3.wasm");
+  oci_mock::serve_plugin(&server, "acme/old-a", "1.0.0", &wasm, OLD_WORLD).await;
+  oci_mock::serve_plugin(&server, "acme/old-b", "1.0.0", &wasm, OLD_WORLD).await;
   let dir = tempfile::tempdir().unwrap();
   oci_release(dir.path(), &server);
   let path = dir.path().to_path_buf();
@@ -365,8 +353,9 @@ async fn incompatible_error_without_registry_still_names_worlds() {
     .respond_with(ResponseTemplate::new(500))
     .mount(&server)
     .await;
-  oci_mock::serve_plugin(&server, "acme/old-a", "1.0.0", &fixture("test_plugin_v0_3.wasm"), OLD_WORLD).await;
-  oci_mock::serve_plugin(&server, "acme/old-b", "1.0.0", &fixture("test_plugin_v0_3.wasm"), OLD_WORLD).await;
+  let wasm = fixture_bytes("test_plugin_v0_3.wasm");
+  oci_mock::serve_plugin(&server, "acme/old-a", "1.0.0", &wasm, OLD_WORLD).await;
+  oci_mock::serve_plugin(&server, "acme/old-b", "1.0.0", &wasm, OLD_WORLD).await;
   let dir = tempfile::tempdir().unwrap();
   oci_release(dir.path(), &server);
   let output = tokio::task::spawn_blocking({
@@ -395,13 +384,9 @@ async fn incompatible_error_without_registry_still_names_worlds() {
 #[test]
 fn file_plugin_gets_rebuild_hint() {
   let dir = tempfile::tempdir().unwrap();
-  let wasm = Path::new(env!("CARGO_MANIFEST_DIR"))
-    .join("../engine/tests/fixtures/test_plugin_v0_3.wasm")
-    .canonicalize()
-    .unwrap();
   let yaml = format!(
-    "name: demo\nplugins:\n  - name: old\n    url: file://{}\nstages:\n  build:\n    - run: old.log-and-output\n",
-    wasm.display()
+    "name: demo\nplugins:\n  - name: old\n    url: {}\nstages:\n  build:\n    - run: old.log-and-output\n",
+    fixture_url("test_plugin_v0_3.wasm")
   );
   std::fs::write(dir.path().join("release.yml"), yaml).unwrap();
   moonlit_in(dir.path())

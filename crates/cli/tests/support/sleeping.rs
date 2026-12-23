@@ -1,13 +1,6 @@
-use std::path::{Path, PathBuf};
+use super::fixtures::fixture_url;
+use std::path::PathBuf;
 use tempfile::TempDir;
-
-fn fixture_wasm_url() -> String {
-  let p = Path::new(env!("CARGO_MANIFEST_DIR"))
-    .join("../engine/tests/fixtures/test_plugin.wasm")
-    .canonicalize()
-    .expect("fixture wasm exists");
-  format!("file://{}", p.display())
-}
 
 pub fn sleeping_release(name: &str) -> (TempDir, PathBuf) {
   let dir = tempfile::tempdir().unwrap();
@@ -16,7 +9,7 @@ pub fn sleeping_release(name: &str) -> (TempDir, PathBuf) {
     &release,
     format!(
       "name: {name}\nplugins:\n  - name: tp\n    url: {}\n    permissions:\n      network: [api.example.com]\nstages:\n  build:\n    - name: s1\n      run: tp.sleep\n      config:\n        ms: '600000'\n",
-      fixture_wasm_url()
+      fixture_url("test_plugin.wasm")
     ),
   )
   .unwrap();

@@ -1,3 +1,5 @@
+#[path = "support/fixtures.rs"]
+mod fixtures;
 #[path = "support/isolated.rs"]
 mod isolated;
 
@@ -36,13 +38,13 @@ fn core_module_is_rejected() {
 #[tokio::test(flavor = "multi_thread")]
 async fn component_for_another_contract_is_rejected_before_pushing() {
   let server = wiremock::MockServer::start().await;
-  let fixture = concat!(env!("CARGO_MANIFEST_DIR"), "/../engine/tests/fixtures/test_plugin_v0_3.wasm");
   let reference = format!("oci://{}/acme/old:1.0.0", server.address());
   let home = tempfile::tempdir().unwrap();
   let assert = tokio::task::spawn_blocking(move || {
     isolated::moonlit()
       .env("MOONLIT_HOME", home.path())
-      .args(["plugin", "publish", &reference, "--file", fixture])
+      .args(["plugin", "publish", &reference, "--file"])
+      .arg(fixtures::fixture("test_plugin_v0_3.wasm"))
       .assert()
   })
   .await
