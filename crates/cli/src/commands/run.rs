@@ -50,10 +50,10 @@ pub async fn run(output: Option<OutputMode>, verbose: bool, args: RunArgs) -> i3
   };
 
   let cancel = CancellationToken::new();
-  signal::spawn_watcher(cancel.clone());
+  let notice = signal::spawn_watcher(cancel.clone());
   let renderer = render::for_mode(output, verbose);
 
-  let outcome = execute(&engine, &manifest, opts, header, renderer, cancel, args.dry_run).await;
+  let outcome = execute(&engine, &manifest, opts, header, renderer, cancel.clone(), args.dry_run).await;
   let code = exit_code(&outcome);
   if let Err(e) = outcome {
     if json {
@@ -66,6 +66,9 @@ pub async fn run(output: Option<OutputMode>, verbose: bool, args: RunArgs) -> i3
     } else {
       report(e.for_terminal(), code, json);
     }
+  }
+  if cancel.is_cancelled() {
+    notice.printed().await;
   }
   code
 }

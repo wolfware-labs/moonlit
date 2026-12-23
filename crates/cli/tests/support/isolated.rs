@@ -2,6 +2,8 @@
 
 use std::ops::{Deref, DerefMut};
 use std::path::PathBuf;
+use std::process::Child;
+use std::time::{Duration, Instant};
 
 use tempfile::TempDir;
 
@@ -22,6 +24,25 @@ pub fn moonlit_process() -> (std::process::Command, TempDir) {
   let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_moonlit"));
   command.envs(env);
   (command, dirs)
+}
+
+pub fn exit_code(child: &mut Child) -> Option<i32> {
+  exit_code_while(child, Duration::from_millis(50), |_| {})
+}
+
+/// Runs `tick` every `interval` until the process exits. After a minute, kill the child and fail the test.
+pub fn exit_code_while(child: &mut Child, interval: Duration, tick: impl Fn(&Child)) -> Option<i32> {
+  let deadline = Instant::now() + Duration::from_secs(60);
+  while Instant::now() < deadline {
+    if let Some(status) = child.try_wait().unwrap() {
+      return status.code();
+    }
+    tick(child);
+    std::thread::sleep(interval);
+  }
+  child.kill().unwrap();
+  child.wait().unwrap();
+  panic!("moonlit still runs after a minute");
 }
 
 fn isolated_env() -> (TempDir, [(&'static str, PathBuf); 2]) {
