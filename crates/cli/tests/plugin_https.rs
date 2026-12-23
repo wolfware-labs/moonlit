@@ -56,9 +56,9 @@ fn https_server() -> u16 {
   port
 }
 
-/// Runs a pipeline whose only step sends a GET request to `localhost`. `authorities` is the PEM text that replaces the
+/// Runs a pipeline whose only step sends a GET request to `host`. `authorities` is the PEM text that replaces the
 /// machine's certificate authorities, which only Linux reads from a file it is told.
-fn get(scheme: &str, port: u16, authorities: Option<&str>) -> Assert {
+fn get(scheme: &str, host: &str, port: u16, authorities: Option<&str>) -> Assert {
   let dir = tempdir().unwrap();
   let wasm = Path::new(env!("CARGO_MANIFEST_DIR"))
     .join("../engine/tests/fixtures/test_plugin.wasm")
@@ -72,14 +72,14 @@ plugins:
   - name: tp
     url: file://{}
     permissions:
-      network: [localhost, api.example.com]
+      network: [localhost, 127.0.0.1, api.example.com]
 stages:
   build:
     - name: get
       run: tp.http-get
       config:
         scheme: {scheme}
-        authority: localhost:{port}
+        authority: {host}:{port}
 ",
     wasm.display()
   );
@@ -95,7 +95,7 @@ stages:
 
 #[test]
 fn refuses_a_server_whose_authority_the_machine_does_not_trust() {
-  get("https", https_server(), None)
+  get("https", "localhost", https_server(), None)
     .code(4)
     .stderr(contains("TlsCertificateError"));
 }
@@ -103,14 +103,22 @@ fn refuses_a_server_whose_authority_the_machine_does_not_trust() {
 #[cfg(target_os = "linux")]
 #[test]
 fn reaches_a_server_whose_authority_the_machine_trusts() {
-  get("https", https_server(), Some(AUTHORITY)).success();
+  get("https", "localhost", https_server(), Some(AUTHORITY)).success();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn refuses_a_trusted_certificate_for_another_host_name() {
+  get("https", "127.0.0.1", https_server(), Some(AUTHORITY))
+    .code(4)
+    .stderr(contains("TlsCertificateError"));
 }
 
 #[cfg(target_os = "linux")]
 #[test]
 fn says_why_https_fails_on_a_machine_without_authorities() {
   let unused_port = 1;
-  get("https", unused_port, Some(""))
+  get("https", "localhost", unused_port, Some(""))
     .code(4)
     .stderr(contains("cannot verify HTTPS servers on this machine"));
 }
@@ -126,5 +134,5 @@ fn plain_http_works_on_a_machine_without_authorities() {
       _ = answer(stream.unwrap());
     }
   });
-  get("http", port, Some("")).success();
+  get("http", "localhost", port, Some("")).success();
 }
