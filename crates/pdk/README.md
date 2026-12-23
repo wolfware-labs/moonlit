@@ -66,8 +66,8 @@ registry can document the plugin without running it.
 
 A `condition` or `haltIf` can also read an output as `output.<step>.<field>`, when both
 names are made only of ASCII letters, digits and `_`, start with a letter, and are not
-reserved words such as `package`. For any other name, use `$(output:<step>:<field>)`.
-Neither form can read a name that holds a `:` or a `)`.
+reserved words such as `package`. A name that does not fit that rule is read with
+`$(output:<step>:<field>)`, unless it holds a `:` or a `)`, which neither form can read.
 
 Alongside `moonlit-pdk`, a plugin crate needs `serde` (with `derive`),
 `serde_json`, and `schemars = "1"`. `moonlit plugin new` scaffolds all of this.
