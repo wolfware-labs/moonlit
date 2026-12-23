@@ -5,6 +5,7 @@ use std::io::{IsTerminal, stderr};
 use std::path::PathBuf;
 
 pub mod json;
+pub mod output;
 pub mod plain;
 pub mod pretty;
 pub mod summary;

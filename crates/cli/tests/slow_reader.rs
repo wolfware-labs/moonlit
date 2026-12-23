@@ -112,3 +112,11 @@ fn a_late_reader_still_gets_the_end_of_a_run_that_timed_out() {
   assert_eq!(end, ["error", "pipeline_finished"]);
   assert_eq!(code, Some(4));
 }
+
+#[test]
+fn a_run_that_times_out_ends_though_nobody_reads() {
+  for mode in ["json", "plain"] {
+    let mut run = start(&run_of_a_logging_step(), &["run", "--output", mode, "--step-timeout", "1s"]);
+    assert_eq!(isolated::exit_code(&mut run.child), Some(4), "{mode}");
+  }
+}

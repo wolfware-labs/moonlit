@@ -123,7 +123,7 @@ impl Pipeline {
         let timeout = self.step_timeout.expect("only a configured timeout can elapse");
         let message = format!("Step '{}' timed out after {:?}", step.name, timeout);
         state.record(StepResult::failed(&step.name, started.elapsed(), &message));
-        StepFlow::Stop(PipelineError::Execution(message))
+        StepFlow::Stop(PipelineError::StepTimedOut(message))
       }
       ExecOutcome::Completed(result) => {
         let settled = self.settle(step, result, &mut state.poisoned);

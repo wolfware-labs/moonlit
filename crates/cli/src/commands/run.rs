@@ -1,11 +1,12 @@
 use crate::cli::{OutputMode, RunArgs};
 use crate::manifest::resolve_manifest_path;
-use crate::render::{Header, Renderer};
+use crate::render::Header;
+use crate::render::output::{Output, Report};
 use crate::{compat, render, signal};
 use moonlit_engine::engine::Engine;
 use moonlit_engine::engine::config::EngineSettings;
 use moonlit_engine::pipeline::manifest::PipelineManifest;
-use moonlit_engine::pipeline::{Pipeline, PipelineError, PipelineOptions, PipelineSummary, event_channel};
+use moonlit_engine::pipeline::{EventSender, Pipeline, PipelineError, PipelineOptions, event_channel};
 use tokio_util::sync::CancellationToken;
 
 #[must_use]
@@ -50,23 +51,22 @@ pub async fn run(output: Option<OutputMode>, verbose: bool, args: RunArgs) -> i3
 
   let cancel = CancellationToken::new();
   let notice = signal::spawn_watcher(cancel.clone());
-  let renderer = render::for_mode(output, verbose);
+  let (events, unread) = event_channel();
+  let output = Output::start(render::for_mode(output, verbose), header, unread);
 
-  let outcome = execute(&engine, &manifest, opts, header, renderer, cancel.clone(), args.dry_run).await;
+  let outcome = execute(&engine, &manifest, opts, events, cancel.clone(), args.dry_run).await;
   let code = exit_code(&outcome);
-  if let Err(e) = outcome {
-    if json {
-      let plugins = incompatible_json(&e);
-      report_with(e, code, json, plugins);
-    } else if let PipelineError::IncompatiblePlugins(list) = &e {
-      let entries = compat::suggestions(list, args.offline).await;
-      report(e, code, json);
-      eprint!("{}", compat::render(&entries));
-    } else {
-      report(e.for_terminal(), code, json);
+  let timed_out = matches!(outcome, Err(PipelineError::StepTimedOut(_)));
+  let report = match outcome {
+    Ok(()) => None,
+    Err(e) => Some(failure_report(e, code, json, args.offline).await),
+  };
+  let stopped = async {
+    if !timed_out {
+      cancel.cancelled().await;
     }
-  }
-  if cancel.is_cancelled() {
+  };
+  if output.finish(report, stopped).await && cancel.is_cancelled() {
     notice.printed().await;
   }
   code
@@ -80,48 +80,36 @@ async fn execute(
   engine: &Engine,
   manifest: &PipelineManifest,
   opts: PipelineOptions,
-  header: Header,
-  renderer: Box<dyn Renderer>,
+  events: EventSender,
   cancel: CancellationToken,
   load_only: bool,
-) -> Result<Option<PipelineSummary>, PipelineError> {
-  let (tx, mut rx) = event_channel();
-
-  let consumer = tokio::spawn(async move {
-    let mut renderer = renderer;
-    renderer.header(&header);
-    while let Some(event) = rx.recv().await {
-      renderer.handle(&event);
-    }
-    renderer.finish();
-  });
-
-  let load = Pipeline::load(engine, manifest, opts, &tx).await;
-  let pipeline = match load {
-    Ok(p) => p,
-    Err(e) => {
-      drop(tx); // close the channel so the consumer drains and exits
-      let _ = consumer.await;
-      return Err(e);
-    }
-  };
-
+) -> Result<(), PipelineError> {
+  let pipeline = Pipeline::load(engine, manifest, opts, &events).await?;
   if load_only {
-    drop(pipeline);
-    drop(tx);
-    let _ = consumer.await;
-    return Ok(None);
+    return Ok(());
   }
+  pipeline.run(events, cancel).await.map(drop)
+}
 
-  let result = pipeline.run(tx, cancel).await; // moves tx; closes channel on return
-  let _ = consumer.await;
-  result.map(Some)
+async fn failure_report(error: PipelineError, code: i32, json: bool, offline: bool) -> Report {
+  if json {
+    let plugins = incompatible_json(&error);
+    return Box::new(move || report_with(error, code, json, plugins));
+  }
+  if let PipelineError::IncompatiblePlugins(list) = &error {
+    let suggestions = compat::render(&compat::suggestions(list, offline).await);
+    return Box::new(move || {
+      report(error, code, json);
+      eprint!("{suggestions}");
+    });
+  }
+  Box::new(move || report(error.for_terminal(), code, json))
 }
 
 #[must_use]
-fn exit_code(outcome: &Result<Option<PipelineSummary>, PipelineError>) -> i32 {
+fn exit_code(outcome: &Result<(), PipelineError>) -> i32 {
   match outcome {
-    Ok(_) => 0,
+    Ok(()) => 0,
     Err(e) => e.exit_code(),
   }
 }

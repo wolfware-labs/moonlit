@@ -113,3 +113,10 @@ fn a_second_ctrl_c_aborts_though_nobody_reads_stderr() {
   let code = isolated::exit_code_while(&mut child, Duration::from_millis(500), interrupt);
   assert_eq!(code, Some(130));
 }
+
+#[test]
+fn one_ctrl_c_ends_a_run_though_nobody_reads_stderr() {
+  let (mut child, _dirs) = run_with_a_stuck_stderr();
+  interrupt(&child);
+  assert_eq!(isolated::exit_code(&mut child), Some(4));
+}

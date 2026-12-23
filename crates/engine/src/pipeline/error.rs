@@ -31,6 +31,10 @@ pub enum PipelineError {
   #[diagnostic(code(moonlit::pipeline::execution))]
   Execution(String),
 
+  #[error("pipeline execution failed: {0}")]
+  #[diagnostic(code(moonlit::pipeline::execution))]
+  StepTimedOut(String),
+
   #[error(transparent)]
   #[diagnostic(code(moonlit::pipeline::internal))]
   Internal(#[from] anyhow::Error),
@@ -46,6 +50,7 @@ impl PipelineError {
         message: display_safe_text(&message),
       },
       PipelineError::Execution(message) => PipelineError::Execution(display_safe_text(&message)),
+      PipelineError::StepTimedOut(message) => PipelineError::StepTimedOut(display_safe_text(&message)),
       other => other,
     }
   }
@@ -55,7 +60,7 @@ impl PipelineError {
     match self {
       PipelineError::Config(_) | PipelineError::MissingGrants(_) => 2,
       PipelineError::PluginLoad { .. } | PipelineError::IncompatiblePlugins(_) => 3,
-      PipelineError::Execution(_) => 4,
+      PipelineError::Execution(_) | PipelineError::StepTimedOut(_) => 4,
       PipelineError::Internal(_) => 1,
     }
   }
@@ -80,6 +85,7 @@ mod tests {
     assert_eq!(load.exit_code(), 3);
     assert_eq!(incompatible_plugins().exit_code(), 3);
     assert_eq!(execution.exit_code(), 4);
+    assert_eq!(PipelineError::StepTimedOut("x".to_string()).exit_code(), 4);
     assert_eq!(internal.exit_code(), 1);
   }
 
@@ -128,6 +134,11 @@ mod tests {
     assert_eq!(
       execution.for_terminal().to_string(),
       "pipeline execution failed: boom\\x0d\\x1b[1A"
+    );
+    let timed_out = PipelineError::StepTimedOut("Step 's\u{1b}[2K' timed out".to_string());
+    assert_eq!(
+      timed_out.for_terminal().to_string(),
+      "pipeline execution failed: Step 's\\x1b[2K' timed out"
     );
     assert_eq!(PipelineError::from(anyhow::anyhow!("x")).for_terminal().to_string(), "x");
   }

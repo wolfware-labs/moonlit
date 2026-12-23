@@ -262,8 +262,8 @@ async fn step_timeout_is_a_fatal_abort_even_with_continue_on_error() {
   };
   assert_eq!(err.exit_code(), 4);
   match err {
-    PipelineError::Execution(msg) => assert!(msg.contains("timed out"), "got {msg}"),
-    other => panic!("expected Execution, got {other:?}"),
+    PipelineError::StepTimedOut(msg) => assert!(msg.contains("timed out"), "got {msg}"),
+    other => panic!("expected StepTimedOut, got {other:?}"),
   }
 }
 
