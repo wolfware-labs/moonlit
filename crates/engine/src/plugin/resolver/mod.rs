@@ -26,16 +26,27 @@ pub async fn resolve(
 
 #[cfg(test)]
 pub(crate) mod tests {
-  /// A loopback server that accepts connections and never answers; abort the handle to close them.
-  pub(crate) async fn silent_server() -> (std::net::SocketAddr, tokio::task::JoinHandle<()>) {
+  use std::time::Duration;
+
+  /// Limit on the paused clock for a lookup given short timeouts: below the production ones, so ignoring the short ones fails.
+  pub(crate) const HANG_GUARD: Duration = Duration::from_secs(5);
+
+  /// A loopback server that reads each request, sends `reply` and then stalls. It stops with the test's runtime.
+  pub(crate) async fn stalling_server(reply: &'static [u8]) -> std::net::SocketAddr {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
-    let held = tokio::spawn(async move {
-      let mut open = Vec::new();
-      while let Ok((stream, _)) = listener.accept().await {
-        open.push(stream);
+    tokio::spawn(async move {
+      while let Ok((mut stream, _)) = listener.accept().await {
+        tokio::spawn(async move {
+          let mut request = [0; 1024];
+          let _ = stream.read(&mut request).await;
+          let _ = stream.write_all(reply).await;
+          // Hold the connection open until the client drops it.
+          let _ = tokio::io::copy(&mut stream, &mut tokio::io::sink()).await;
+        });
       }
     });
-    (addr, held)
+    addr
   }
 }
