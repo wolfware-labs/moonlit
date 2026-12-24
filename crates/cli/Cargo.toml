@@ -49,6 +49,7 @@ anyhow.workspace = true
 semver.workspace = true
 
 [dev-dependencies]
+rustls.workspace = true
 assert_cmd.workspace = true
 tempfile.workspace = true
 predicates = "3"
@@ -59,6 +60,18 @@ criterion.workspace = true
 
 [[bench]]
 name = "release_file"
+harness = false
+
+[[bench]]
+name = "error_line"
+harness = false
+
+[[bench]]
+name = "plugin_inspect"
+harness = false
+
+[[bench]]
+name = "plugin_new"
 harness = false
 
 [target.'cfg(unix)'.dev-dependencies]
