@@ -82,6 +82,27 @@ async fn allowed_host_round_trips() {
   );
 }
 
+/// The server speaks plain HTTP, so the answer to the client's handshake is a TLS error. Getting that far needs a
+/// working TLS client.
+#[tokio::test(flavor = "multi_thread")]
+async fn https_request_reaches_the_tls_handshake() {
+  let server = MockServer::start().await;
+  let eng = moonlit_engine::engine::Engine::try_default().unwrap();
+  let mut p = Plugin::instantiate(
+    &eng,
+    FIXTURE,
+    cfg_with_network(vec!["127.0.0.1".to_string()]),
+    Arc::new(NullSink),
+  )
+  .await
+  .unwrap();
+  let mut config = http_cfg(&server);
+  config["scheme"] = "https".into();
+  let r = p.execute("http-get", ctx(), &config).await.unwrap();
+  let message = r.error_message.unwrap_or_default();
+  assert!(!r.successful && message.contains("TlsProtocolError"), "got: {message}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn denied_host_is_blocked_before_the_socket() {
   let server = MockServer::start().await;

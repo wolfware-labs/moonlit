@@ -10,5 +10,12 @@ excluded from the workspace so the engine build/CI never needs the wasm target.
     cargo build --target wasm32-wasip2 --release
     cp target/wasm32-wasip2/release/test_plugin.wasm ../../crates/engine/tests/fixtures/test_plugin.wasm
 
+The `host_filesystem` test loads a second artifact built from the same source with the
+`fs-probe` feature, which adds the `fs-probe` and `fs-raw-open` middlewares. The engine
+benchmarks keep loading the default build, so their input stays the same:
+
+    cargo build --target wasm32-wasip2 --release --features fs-probe
+    cp target/wasm32-wasip2/release/test_plugin.wasm ../../crates/engine/tests/fixtures/test_plugin_fs.wasm
+
 Requires: `rustup target add wasm32-wasip2`. Verify with `wasm-tools validate` and
 `wasm-tools print <wasm> | head -1` (must start with `(component`).

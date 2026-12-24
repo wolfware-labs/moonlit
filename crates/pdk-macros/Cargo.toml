@@ -2,7 +2,7 @@
 name = "moonlit-pdk-macros"
 version = "0.2.0"
 edition = "2021"
-rust-version.workspace = true
+rust-version = "1.97"
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
