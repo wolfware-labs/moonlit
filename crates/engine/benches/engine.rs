@@ -5,12 +5,16 @@ use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
 use moonlit_engine::engine::Engine;
 use moonlit_engine::engine::config::EngineSettings;
 use moonlit_engine::pipeline::config::{FilesystemAccess, Permissions, parse_config};
-use moonlit_engine::plugin::host::{HostEventSink, NullSink, ReleaseContext, drive_relative};
+use moonlit_engine::plugin::host::{HostEventSink, NullSink, ReleaseContext, drive_relative, load_machine_trust};
 use moonlit_engine::plugin::permissions::{DeclaredPermission, PermissionKind, uncovered_required};
 use moonlit_engine::plugin::{Plugin, PluginInstanceConfig};
 use tokio::runtime::Runtime;
+use wiremock::matchers::method;
+use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const FIXTURE: &[u8] = include_bytes!("../tests/fixtures/test_plugin.wasm");
+
+const PDK_SAMPLE: &[u8] = include_bytes!("../tests/fixtures/pdk_sample.wasm");
 
 const RELEASE_YML: &str = include_str!("fixtures/release.yml");
 
@@ -69,24 +73,84 @@ fn load_plugin(c: &mut Criterion) {
 fn execute_middleware(c: &mut Criterion) {
   let rt = Runtime::new().expect("tokio runtime");
   let (engine, _cache) = engine();
-  let mut instance = rt
-    .block_on(Plugin::instantiate(&engine, FIXTURE, instance_config(), Arc::new(NullSink)))
-    .expect("instantiate");
-  rt.block_on(instance.init(&serde_json::json!({}))).expect("init");
-  let step_config = serde_json::json!({ "name": "acme-service", "version": "1.4.0" });
   let context = ReleaseContext {
     working_directory: "/work".to_string(),
     step_name: "compile".to_string(),
   };
-  c.bench_function("execute_middleware", |b| {
+  let cases = [
+    (
+      "execute_middleware",
+      FIXTURE,
+      "log-and-output",
+      serde_json::json!({ "name": "acme-service", "version": "1.4.0" }),
+    ),
+    (
+      "execute_pdk_sample",
+      PDK_SAMPLE,
+      "echo",
+      serde_json::json!({ "times": "3", "label": "hi" }),
+    ),
+  ];
+  for (name, component, middleware, config) in cases {
+    let mut instance = rt
+      .block_on(Plugin::instantiate(&engine, component, instance_config(), Arc::new(NullSink)))
+      .expect("instantiate");
+    rt.block_on(instance.init(&serde_json::json!({}))).expect("init");
+    c.bench_function(name, |b| {
+      b.iter_batched(
+        || context.clone(),
+        |ctx| {
+          let result = rt
+            .block_on(instance.execute(middleware, ctx, black_box(&config)))
+            .expect("execute");
+          assert!(result.successful, "{:?}", result.error_message);
+          result
+        },
+        BatchSize::SmallInput,
+      );
+    });
+  }
+}
+
+fn plugin_http_get(c: &mut Criterion) {
+  let rt = Runtime::new().expect("tokio runtime");
+  let (engine, _cache) = engine();
+  let server = rt.block_on(async {
+    let server = MockServer::builder().disable_request_recording().start().await;
+    Mock::given(method("GET"))
+      .respond_with(ResponseTemplate::new(200))
+      .mount(&server)
+      .await;
+    server
+  });
+  let mut instance = rt
+    .block_on(Plugin::instantiate(&engine, FIXTURE, instance_config(), Arc::new(NullSink)))
+    .expect("instantiate");
+  rt.block_on(instance.init(&serde_json::json!({}))).expect("init");
+  let config = serde_json::json!({ "scheme": "http", "authority": server.address().to_string(), "path": "/" });
+  let context = ReleaseContext {
+    working_directory: "/work".to_string(),
+    step_name: "fetch".to_string(),
+  };
+  c.bench_function("plugin_http_get", |b| {
     b.iter_batched(
       || context.clone(),
       |ctx| {
-        rt.block_on(instance.execute("log-and-output", ctx, black_box(&step_config)))
-          .expect("execute")
+        let result = rt
+          .block_on(instance.execute("http-get", ctx, black_box(&config)))
+          .expect("execute");
+        assert!(result.successful, "{:?}", result.error_message);
+        result
       },
       BatchSize::SmallInput,
     );
+  });
+}
+
+/// Loads the certificates of the machine it runs on, so compare its results only on one machine.
+fn load_machine_certificates(c: &mut Criterion) {
+  c.bench_function("load_machine_certificates", |b| {
+    b.iter(|| load_machine_trust().expect("the machine has certificate authorities"));
   });
 }
 
@@ -138,6 +202,8 @@ criterion_group!(
   parse_release_config,
   load_plugin,
   execute_middleware,
+  plugin_http_get,
+  load_machine_certificates,
   check_grants,
   exec_program_checks
 );
