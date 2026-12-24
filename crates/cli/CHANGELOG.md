@@ -2,6 +2,12 @@
 
 All notable changes to the Moonlit CLI are documented here.
 
+## [6.0.1](https://github.com/wolfware-labs/moonlit/compare/moonlit-v6.0.0...moonlit-v6.0.1) (2026-12-24)
+
+### Bug Fixes
+
+* **deps:** bump wasmtime to 52.0.1 and repair plugin HTTPS requests ([#74](https://github.com/wolfware-labs/moonlit/issues/74)) ([5f38389](https://github.com/wolfware-labs/moonlit/commit/5f38389c6738f064d00cbe8d346755d85d51668b))
+
 ## [6.0.0](https://github.com/wolfware-labs/moonlit/compare/moonlit-v5.1.2...moonlit-v6.0.0) (2026-12-23)
 
 ### ⚠ BREAKING CHANGES
