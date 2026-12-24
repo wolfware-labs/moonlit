@@ -9,7 +9,7 @@ use crate::plugin::host::state::HostState;
 use crate::plugin::wit;
 pub use auth::{build_globset, build_wasi_ctx};
 pub use child_process::{ChildProcess, ChildSandbox, drive_relative};
-pub use net::AllowlistHooks;
+pub use net::{AllowlistHooks, load_machine_trust};
 use wasmtime::component::{HasSelf, Linker};
 
 pub(crate) fn link(linker: &mut Linker<HostState>) -> wasmtime::Result<()> {

@@ -1,4 +1,5 @@
 mod diagnostic;
+mod fields;
 mod limits;
 mod model;
 mod parser;

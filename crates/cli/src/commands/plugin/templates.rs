@@ -16,7 +16,7 @@ crate-type = ["cdylib"]
 [dependencies]
 moonlit-pdk = {pdk_dep}
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = "1.0.157"
 schemars = "1"
 
 [profile.release]
@@ -206,6 +206,8 @@ mod tests {
     assert!(cargo.contains("name = \"my-plugin\""));
     assert!(cargo.contains("moonlit-pdk = \"0.1.0\""));
     assert!(cargo.contains("schemars = \"1\""));
+    let manifest: toml::Table = cargo.parse().unwrap();
+    assert_eq!(manifest["dependencies"]["serde_json"].as_str(), Some("1.0.157"));
   }
 
   #[test]
