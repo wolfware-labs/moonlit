@@ -35,8 +35,8 @@ struct GreetInput {
     name: String,
 }
 
-/// Output published by the `greet` middleware for downstream steps to consume
-/// via `steps.<step>.outputs.greeting`.
+/// Output published by the `greet` middleware. Later steps read it as
+/// `$(output:<step>:greeting)`.
 #[derive(Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 struct GreetOutput {

@@ -144,6 +144,7 @@ fn parse_middlewares(config_json: &[u8]) -> Option<Vec<String>> {
 mod tests {
   use super::*;
   use crate::cache::Clock;
+  use crate::plugin::resolver::tests::{HANG_GUARD, stalling_server};
   use sha2::{Digest, Sha256};
   use std::sync::Arc;
   use std::sync::Mutex;
@@ -564,18 +565,17 @@ mod tests {
     let _client = OciClient::for_registry("registry.moonlit.rs");
   }
 
-  #[tokio::test]
+  #[tokio::test(start_paused = true)]
   async fn a_registry_that_accepts_and_never_answers_is_a_network_error() {
-    let (addr, held) = crate::plugin::resolver::tests::silent_server().await;
+    let addr = stalling_server(b"").await;
     let host = addr.to_string();
     let dir = tempfile::tempdir().unwrap();
     let cache = cache_at(&dir, &Arc::new(AtomicU64::new(1_000)));
     let home = tempfile::tempdir().unwrap();
     let client = OciClient::with_plain_http_and_timeouts(&host, Duration::from_millis(200), Duration::from_millis(200));
 
-    let started = std::time::Instant::now();
     let result = tokio::time::timeout(
-      Duration::from_secs(5),
+      HANG_GUARD,
       resolve_with(
         &client,
         home.path(),
@@ -586,10 +586,8 @@ mod tests {
       ),
     )
     .await;
-    held.abort();
 
     let err = result.expect("resolve returned before the outer timeout").unwrap_err();
     assert!(matches!(err, ResolveError::Network(_)), "{err:?}");
-    assert!(started.elapsed() < Duration::from_secs(3), "{:?}", started.elapsed());
   }
 }

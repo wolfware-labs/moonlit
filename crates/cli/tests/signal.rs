@@ -7,7 +7,6 @@ use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::process::Stdio;
 use std::sync::mpsc;
-use std::time::Duration;
 
 fn fixture_wasm_url() -> String {
   let p = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -57,11 +56,7 @@ fn ctrl_c_cancels_a_running_pipeline() {
   assert_eq!(unsafe { libc::kill(pid, libc::SIGINT) }, 0);
 
   let status = child.wait().unwrap();
-  let rest: Vec<String> = rx
-    .recv_timeout(Duration::from_secs(5))
-    .into_iter()
-    .chain(rx.try_iter())
-    .collect();
+  let rest: Vec<String> = rx.iter().collect();
   assert_eq!(status.code(), Some(4), "stderr after the step started: {rest:?}");
   assert!(rest.iter().any(|l| l.contains("Cancelling")), "{rest:?}");
 }

@@ -1,6 +1,9 @@
+#[path = "support/gated_registry.rs"]
+mod gated_registry;
 #[path = "support/isolated.rs"]
 mod isolated;
 
+use gated_registry::GatedRegistry;
 use predicates::prelude::PredicateBooleanExt;
 use predicates::str::contains;
 use serde_json::{Value, json};
@@ -203,53 +206,34 @@ async fn search_keeps_the_hit_middlewares_when_there_are_no_version_details() {
   assert_eq!(parsed[0]["middlewares"][0]["description"], Value::Null);
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn search_fetches_hit_details_concurrently_and_keeps_the_hit_order() {
-  let server = MockServer::start().await;
+#[test]
+fn search_fetches_hit_details_concurrently_and_keeps_the_hit_order() {
   let names: Vec<String> = (0..12).map(|i| format!("p{i:02}")).collect();
-  let items: Vec<Value> = names
-    .iter()
-    .map(|n| json!({ "orgSlug": "acme", "name": n, "description": null, "latestVersion": "1.0.0", "status": "VERIFIED" }))
-    .collect();
-  mount(
-    &server,
-    "packages(",
-    json!({ "packages": { "items": items, "cursor": null } }),
-  )
-  .await;
-  for (i, name) in names.iter().enumerate() {
-    let delay = if i == 0 { 900 } else { 600 };
-    Mock::given(method("POST"))
-      .and(path("/graphql"))
-      .and(body_string_contains("packageVersion"))
-      .and(body_string_contains(format!("\"name\":\"{name}\"")))
-      .respond_with(
-        ResponseTemplate::new(200)
-          .set_delay(std::time::Duration::from_millis(delay))
-          .set_body_json(json!({ "data": { "packageVersion": {
-            "version": "1.0.0", "worldVersion": "moonlit:plugin@0.4.0", "status": "VERIFIED",
-            "middlewares": [{ "name": format!("mw-{name}"), "description": null }]
-          } } })),
-      )
-      .mount(&server)
-      .await;
-  }
+  let registry = GatedRegistry::start(&names, 10);
 
-  let started = std::time::Instant::now();
-  let out = search(&server, "p", "json").success().get_output().stdout.clone();
-  let elapsed = started.elapsed();
-  let parsed: Value = serde_json::from_slice(&out).unwrap();
+  let assert = isolated::moonlit()
+    .args(["search", "p", "--registry", registry.uri(), "--output", "json"])
+    .assert();
 
-  let order: Vec<&str> = parsed
+  assert_eq!(registry.peak(), 10, "version lookups waiting at the same time");
+  let assert = assert.success();
+  let parsed: Value = serde_json::from_slice(&assert.get_output().stdout).unwrap();
+  let shown: Vec<(&str, &str)> = parsed
     .as_array()
     .unwrap()
     .iter()
-    .map(|c| c["name"].as_str().unwrap())
+    .map(|card| {
+      (
+        card["name"].as_str().unwrap(),
+        card["middlewares"][0]["name"].as_str().unwrap(),
+      )
+    })
     .collect();
-  assert_eq!(order, names.iter().map(String::as_str).collect::<Vec<_>>());
-  assert_eq!(parsed[0]["middlewares"][0]["name"], "mw-p00");
-  assert_eq!(parsed[11]["middlewares"][0]["name"], "mw-p11");
-  assert!(elapsed < std::time::Duration::from_secs(4), "took {elapsed:?}");
+  let details: Vec<String> = names.iter().map(|name| format!("mw-{name}")).collect();
+  let expected: Vec<(&str, &str)> = std::iter::zip(&names, &details)
+    .map(|(n, d)| (n.as_str(), d.as_str()))
+    .collect();
+  assert_eq!(shown, expected);
 }
 
 #[tokio::test(flavor = "multi_thread")]

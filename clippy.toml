@@ -1,0 +1,3 @@
+disallowed-methods = [
+  { path = "wiremock::MockServer::received_requests", reason = "it also counts requests from other programs on the machine; count with Mock::expect" },
+]
