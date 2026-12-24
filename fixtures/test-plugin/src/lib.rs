@@ -77,7 +77,7 @@ impl Guest for Component {
             input_schema,
             output_schema,
         };
-        vec![
+        let middlewares = vec![
             mw(
                 "log-and-output",
                 "logs + outputs",
@@ -99,7 +99,17 @@ impl Guest for Component {
                 None,
                 None,
             ),
-        ]
+        ];
+        #[cfg(feature = "fs-probe")]
+        let middlewares = {
+            let mut all = middlewares;
+            all.extend([
+                mw("fs-probe", "reads or writes the config path", None, None),
+                mw("fs-raw-open", "opens the config path on the preopen", None, None),
+            ]);
+            all
+        };
+        middlewares
     }
 
     fn execute(middleware: String, ctx: ReleaseContext, config: String) -> MiddlewareResult {
@@ -269,6 +279,62 @@ impl Guest for Component {
                 warnings: vec![],
                 output: vec![("k".to_string(), "not valid json".to_string())],
             },
+            #[cfg(feature = "fs-probe")]
+            "fs-raw-open" => {
+                // Straight to wasi:filesystem, so the host sees the path as written
+                // and the guest's libc cannot re-root it.
+                use crate::wasi::filesystem::preopens::get_directories;
+                use crate::wasi::filesystem::types::{DescriptorFlags, OpenFlags, PathFlags};
+                let path = json_field(&config, "path").unwrap_or_default();
+                let outcome = match get_directories().into_iter().next() {
+                    Some((dir, _)) => dir
+                        .open_at(
+                            PathFlags::empty(),
+                            &path,
+                            OpenFlags::empty(),
+                            DescriptorFlags::READ,
+                        )
+                        .map(|_| "opened".to_string())
+                        .map_err(|e| format!("{e:?}")),
+                    None => Err("no preopen".to_string()),
+                };
+                let (ok, detail) = match outcome {
+                    Ok(text) => (true, text),
+                    Err(text) => (false, text),
+                };
+                MiddlewareResult {
+                    successful: true,
+                    error_message: None,
+                    warnings: vec![],
+                    output: vec![
+                        ("ok".to_string(), ok.to_string()),
+                        ("detail".to_string(), format!("{detail:?}")),
+                    ],
+                }
+            }
+            #[cfg(feature = "fs-probe")]
+            "fs-probe" => {
+                let op = json_field(&config, "op").unwrap_or_else(|| "read".to_string());
+                let path = json_field(&config, "path").unwrap_or_default();
+                let result = if op == "write" {
+                    std::fs::write(&path, b"written by the plugin").map(|()| String::new())
+                } else {
+                    std::fs::read_to_string(&path)
+                };
+                let (ok, detail) = match result {
+                    Ok(text) => (true, text),
+                    Err(e) => (false, e.to_string()),
+                };
+                MiddlewareResult {
+                    successful: true,
+                    error_message: None,
+                    warnings: vec![],
+                    output: vec![
+                        ("ok".to_string(), ok.to_string()),
+                        ("detail".to_string(), format!("{detail:?}")),
+                    ],
+                }
+            }
             "boom" => panic!("boom: intentional guest panic to prove trap"),
             other => MiddlewareResult {
                 successful: false,
