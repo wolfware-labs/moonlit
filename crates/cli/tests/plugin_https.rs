@@ -1,11 +1,12 @@
 //! Which servers a plugin reaches over HTTPS, through the real binary.
 
+#[path = "support/fixtures.rs"]
+mod fixtures;
 #[path = "support/isolated.rs"]
 mod isolated;
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
-use std::path::Path;
 use std::sync::Arc;
 
 use assert_cmd::assert::Assert;
@@ -60,17 +61,13 @@ fn https_server() -> u16 {
 /// machine's certificate authorities, which only Linux reads from a file it is told.
 fn get(scheme: &str, host: &str, port: u16, authorities: Option<&str>) -> Assert {
   let dir = tempdir().unwrap();
-  let wasm = Path::new(env!("CARGO_MANIFEST_DIR"))
-    .join("../engine/tests/fixtures/test_plugin.wasm")
-    .canonicalize()
-    .unwrap();
   let release = dir.path().join("release.yml");
   let yaml = format!(
     r"
 name: demo
 plugins:
   - name: tp
-    url: file://{}
+    url: {url}
     permissions:
       network: [localhost, 127.0.0.1, api.example.com]
 stages:
@@ -81,7 +78,7 @@ stages:
         scheme: {scheme}
         authority: {host}:{port}
 ",
-    wasm.display()
+    url = fixtures::fixture_url("test_plugin.wasm")
   );
   std::fs::write(&release, yaml).unwrap();
   let mut moonlit = isolated::moonlit();

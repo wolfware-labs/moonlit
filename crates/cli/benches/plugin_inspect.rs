@@ -1,3 +1,5 @@
+#[path = "../tests/support/fixtures.rs"]
+mod fixtures;
 #[path = "../tests/support/isolated.rs"]
 mod isolated;
 
@@ -5,11 +7,11 @@ use std::hint::black_box;
 
 use criterion::{Criterion, criterion_group, criterion_main};
 
-const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../engine/tests/fixtures/pdk_sample.wasm");
-
 fn plugin_inspect(c: &mut Criterion) {
   let (mut command, _dirs) = isolated::moonlit_process();
-  command.args(["--output", "json", "plugin", "inspect", FIXTURE]);
+  command
+    .args(["--output", "json", "plugin", "inspect"])
+    .arg(fixtures::fixture("pdk_sample.wasm"));
 
   c.bench_function("plugin_inspect", |b| {
     b.iter(|| {

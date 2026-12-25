@@ -2,6 +2,8 @@
 //!
 //! Runs every expression they document, so none can name a form the engine does not have.
 
+#[path = "support/fixtures.rs"]
+mod fixtures;
 #[path = "support/isolated.rs"]
 mod isolated;
 
@@ -60,11 +62,7 @@ fn scaffolded_lib() -> String {
 /// Runs `steps` with the sample plugin and returns the names of those that were not skipped.
 fn steps_that_ran(steps: &str) -> Vec<String> {
   let dir = tempfile::tempdir().unwrap();
-  fs::copy(
-    concat!(env!("CARGO_MANIFEST_DIR"), "/../engine/tests/fixtures/pdk_sample.wasm"),
-    dir.path().join("pdk_sample.wasm"),
-  )
-  .unwrap();
+  fs::copy(fixtures::fixture("pdk_sample.wasm"), dir.path().join("pdk_sample.wasm")).unwrap();
   let release = format!("name: docs\nplugins:\n  - name: sample\n    url: file://pdk_sample.wasm\nstages:\n  docs:\n{steps}");
   fs::write(dir.path().join("release.yml"), release).unwrap();
   let run = isolated::moonlit()
