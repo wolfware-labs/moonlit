@@ -9,7 +9,7 @@
     "@semantic-release/git": "10.0.1",
     "@semantic-release/npm": "file:npm-plugin-unused",
     "conventional-changelog-conventionalcommits": "9.3.1",
-    "semantic-release": "25.0.9"
+    "semantic-release": "26.0.2"
   },
   "overrides": {
     "@semantic-release/npm": "$@semantic-release/npm"
