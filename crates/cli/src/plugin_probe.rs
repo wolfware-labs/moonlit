@@ -4,7 +4,7 @@ use crate::display::display_safe_text;
 use moonlit_engine::cache::Cache;
 use moonlit_engine::engine::Engine;
 use moonlit_engine::pipeline::config::Permissions;
-use moonlit_engine::plugin::host::NullSink;
+use moonlit_engine::plugin::host::{HostEventSink, NullSink};
 use moonlit_engine::plugin::middleware::MiddlewareInfo;
 use moonlit_engine::plugin::resolver::{PluginSource, ResolveError, ResolveOptions, resolve};
 use moonlit_engine::plugin::world::{self, WorldError, WorldMismatch};
@@ -62,25 +62,22 @@ pub async fn probe(url: &str) -> Result<Probe, ProbeError> {
 /// Instantiates a component with no permissions and reads its metadata and middlewares.
 /// The error text comes back escaped for the terminal.
 pub async fn introspect(bytes: &[u8]) -> anyhow::Result<(PluginMetadata, Vec<MiddlewareInfo>)> {
-  read_plugin(bytes).await.map_err(|e| for_terminal(&e))
+  read_plugin(bytes, Arc::new(NullSink)).await.map_err(|e| for_terminal(&e))
 }
 
 fn for_terminal(error: &anyhow::Error) -> anyhow::Error {
   anyhow::anyhow!(display_safe_text(&error.to_string()))
 }
 
-fn introspection_config() -> PluginInstanceConfig {
-  PluginInstanceConfig {
+async fn read_plugin(bytes: &[u8], events: Arc<dyn HostEventSink>) -> anyhow::Result<(PluginMetadata, Vec<MiddlewareInfo>)> {
+  let engine = Engine::try_default()?;
+  let cfg = PluginInstanceConfig {
     working_directory: std::env::temp_dir(),
     permissions: Permissions::deny(),
     config_view: serde_json::json!({}),
     env_snapshot: vec![],
-  }
-}
-
-async fn read_plugin(bytes: &[u8]) -> anyhow::Result<(PluginMetadata, Vec<MiddlewareInfo>)> {
-  let engine = Engine::try_default()?;
-  let mut plugin_instance = Plugin::instantiate(&engine, bytes, introspection_config(), Arc::new(NullSink)).await?;
+  };
+  let mut plugin_instance = Plugin::instantiate(&engine, bytes, cfg, events).await?;
   let meta = plugin_instance.describe().await?;
   // Nothing is granted here, so a plugin that tries an optional permission while it lists its middlewares is refused;
   // the instance has to know the declarations for that refusal to be a warning and not a failed probe.
@@ -92,10 +89,34 @@ async fn read_plugin(bytes: &[u8]) -> anyhow::Result<(PluginMetadata, Vec<Middle
 #[cfg(test)]
 mod tests {
   use super::*;
+  use moonlit_engine::logging::LogLevel;
+  use std::sync::Mutex;
 
-  #[test]
-  fn plugin_introspection_grants_no_permissions() {
-    assert_eq!(introspection_config().permissions, Permissions::deny());
+  #[derive(Default)]
+  struct RecordingSink {
+    grants: Mutex<Vec<String>>,
+  }
+
+  impl HostEventSink for RecordingSink {
+    fn log(&self, _step: &str, _level: LogLevel, message: &str) {
+      if message.starts_with("plugin grants") {
+        self.grants.lock().unwrap().push(message.to_owned());
+      }
+    }
+
+    fn progress(&self, _step: &str, _message: &str) {}
+  }
+
+  #[tokio::test]
+  async fn read_plugin_instantiates_the_component_without_permissions() {
+    let component = include_bytes!("../../engine/tests/fixtures/test_plugin.wasm");
+    let sink = Arc::new(RecordingSink::default());
+    read_plugin(component, sink.clone()).await.expect("read the test plugin");
+
+    assert_eq!(
+      sink.grants.lock().unwrap().as_slice(),
+      ["plugin grants \u{2014} network=[] exec=[] env=[] filesystem=None"]
+    );
   }
 
   #[test]
