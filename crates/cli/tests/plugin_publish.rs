@@ -33,23 +33,15 @@ fn core_module_is_rejected() {
     .stderr(contains("core wasm module"));
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn component_for_another_contract_is_rejected_before_pushing() {
-  let server = wiremock::MockServer::start().await;
+#[test]
+fn component_for_another_contract_is_rejected_before_pushing() {
+  // Nothing listens on port 1: a push that was attempted would exit 3.
   let fixture = concat!(env!("CARGO_MANIFEST_DIR"), "/../engine/tests/fixtures/test_plugin_v0_3.wasm");
-  let reference = format!("oci://{}/acme/old:1.0.0", server.address());
-  let home = tempfile::tempdir().unwrap();
-  let assert = tokio::task::spawn_blocking(move || {
-    isolated::moonlit()
-      .env("MOONLIT_HOME", home.path())
-      .args(["plugin", "publish", &reference, "--file", fixture])
-      .assert()
-  })
-  .await
-  .unwrap();
-
-  assert.code(2).stderr(contains(
-    "built for moonlit:plugin@0.3.0, this CLI supports moonlit:plugin@0.4.0",
-  ));
-  assert!(server.received_requests().await.unwrap().is_empty());
+  isolated::moonlit()
+    .args(["plugin", "publish", "oci://127.0.0.1:1/acme/old:1.0.0", "--file", fixture])
+    .assert()
+    .code(2)
+    .stderr(contains(
+      "built for moonlit:plugin@0.3.0, this CLI supports moonlit:plugin@0.4.0",
+    ));
 }

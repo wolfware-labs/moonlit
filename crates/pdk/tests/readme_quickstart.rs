@@ -21,8 +21,8 @@ struct GreetInput {
   name: String,
 }
 
-/// Output published for downstream steps to read as
-/// `steps.<step>.outputs.greeting`.
+/// Output published for later steps to read as
+/// `$(output:<step>:greeting)`.
 #[derive(Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 struct GreetOutput {

@@ -22,8 +22,8 @@ struct GreetInput {
     name: String,
 }
 
-/// Output published for downstream steps to read as
-/// `steps.<step>.outputs.greeting`.
+/// Output published for later steps to read as
+/// `$(output:<step>:greeting)`.
 #[derive(Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 struct GreetOutput {
@@ -59,10 +59,15 @@ moonlit_plugin! { name: "greet-plugin", middlewares: [Greet] }
 Each middleware declares two types. `Input` is deserialized from the step's config
 block (a `#[serde(default)]` struct is the idiomatic "all fields optional" choice);
 `Output` is serialized and published for later steps to read as
-`steps.<step>.outputs.<field>`. Use `NoInput` or `NoOutput` when a middleware takes
-no configuration or publishes nothing. Both types derive `schemars::JsonSchema`, and
-the macro emits those schemas into the component so `moonlit plugin inspect` and the
+`$(output:<step>:<field>)`. Use `NoInput` or `NoOutput` when a middleware takes no
+configuration or publishes nothing. Both types derive `schemars::JsonSchema`, and the
+macro emits those schemas into the component so `moonlit plugin inspect` and the
 registry can document the plugin without running it.
+
+A `condition` or `haltIf` can also read an output as `output.<step>.<field>`, when both
+names are made only of ASCII letters, digits and `_`, start with a letter, and are not
+reserved words such as `package`. A name that does not fit that rule is read with
+`$(output:<step>:<field>)`, unless it holds a `:` or a `)`, which neither form can read.
 
 Alongside `moonlit-pdk`, a plugin crate needs `serde` (with `derive`),
 `serde_json`, and `schemars = "1"`. `moonlit plugin new` scaffolds all of this.
