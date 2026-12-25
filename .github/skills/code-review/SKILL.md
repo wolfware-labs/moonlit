@@ -84,7 +84,8 @@ is not: `crates/engine/tests/wit_contract.rs` compares `PLUGIN_WORLD` against th
 resolved WIT package, which is the right shape.
 
 `crates/engine/tests/host_network.rs` is the model: it allowlists one host, requests
-another, and asserts the mock server received **no request at all**.
+another, and expects the mock for that request to be called **zero times**, so other
+local traffic is not counted.
 
 ## Dependencies
 

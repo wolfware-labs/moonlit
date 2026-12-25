@@ -290,7 +290,7 @@ async fn cancel_before_a_step_stops_with_the_boundary_message() {
 #[tokio::test(flavor = "multi_thread")]
 async fn cancel_during_execute_stops_with_the_user_message() {
   let eng = Engine::new(EngineSettings::default()).unwrap();
-  let (tx, _rx) = event_channel();
+  let (tx, mut rx) = event_channel();
   let yaml = format!(
     "name: d\nplugins:\n  - name: tp\n    url: {url}\n    permissions:\n      network: [api.example.com]\nstages:\n  build:\n    - name: slow\n      run: tp.sleep\n      config:\n        ms: \"600000\"\n",
     url = fixture_url()
@@ -299,6 +299,11 @@ async fn cancel_during_execute_stops_with_the_user_message() {
   let cancel = CancellationToken::new();
   let canceller = cancel.clone();
   tokio::spawn(async move {
+    while let Some(event) = rx.recv().await {
+      if matches!(event, PipelineEvent::StepStarted { .. }) {
+        break;
+      }
+    }
     tokio::time::sleep(Duration::from_millis(150)).await;
     canceller.cancel();
   });

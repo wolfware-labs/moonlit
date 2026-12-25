@@ -45,7 +45,7 @@ pub trait Middleware: Default {
   /// The step's `config:` block. `Default` so an absent block still binds.
   /// Use [`NoInput`](crate::NoInput) when the step reads no configuration.
   type Input: serde::de::DeserializeOwned + Default + schemars::JsonSchema;
-  /// Published for later steps as `steps.NAME.outputs.<field>`. Use
+  /// Published for later steps as `$(output:<step>:<field>)`. Use
   /// [`NoOutput`](crate::NoOutput) when the step publishes nothing.
   type Output: serde::Serialize + schemars::JsonSchema;
   fn execute(&self, ctx: &Context, input: Self::Input) -> MiddlewareResult<Self::Output>;
