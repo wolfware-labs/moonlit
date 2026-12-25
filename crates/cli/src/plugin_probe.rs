@@ -120,6 +120,15 @@ mod tests {
   }
 
   #[test]
+  fn recording_sink_ignores_progress_and_unrelated_logs() {
+    let sink = RecordingSink::default();
+    sink.progress("", "plugin grants \u{2014} network=[] exec=[] env=[] filesystem=None");
+    sink.log("", LogLevel::Debug, "reading plugin metadata");
+
+    assert!(sink.grants.lock().unwrap().is_empty());
+  }
+
+  #[test]
   fn an_introspection_error_is_escaped_for_the_terminal() {
     let shown = for_terminal(&anyhow::anyhow!("blocked from running 'git\u{1b}[2K'\nat list")).to_string();
     assert_eq!(shown, "blocked from running 'git\\x1b[2K'\nat list");
