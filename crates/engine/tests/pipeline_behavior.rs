@@ -1,3 +1,6 @@
+#[path = "support/within.rs"]
+mod within;
+
 use std::path::Path;
 use std::time::Duration;
 
@@ -8,6 +11,7 @@ use moonlit_engine::pipeline::{EventReceiver, Pipeline, PipelineError, PipelineE
 use tokio_util::sync::CancellationToken;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
+use within::within_limit;
 
 const FIXTURE: &[u8] = include_bytes!("fixtures/test_plugin.wasm");
 
@@ -69,7 +73,9 @@ async fn gated_step_skipped(cli_args: Vec<(String, String)>) -> bool {
   )
   .await
   .expect("load ok");
-  let summary = pipeline.run(tx, CancellationToken::new()).await.expect("run ok");
+  let summary = within_limit(pipeline.run(tx, CancellationToken::new()))
+    .await
+    .expect("run ok");
   summary.steps[0].skipped
 }
 
@@ -146,7 +152,7 @@ async fn a_poisoned_plugin_stops_the_run_without_continue_on_error() {
     .await
     .expect("load ok");
 
-  let Err(PipelineError::Execution(message)) = pipeline.run(tx, CancellationToken::new()).await else {
+  let Err(PipelineError::Execution(message)) = within_limit(pipeline.run(tx, CancellationToken::new())).await else {
     panic!("a poisoned plugin without continueOnError must stop the run");
   };
   assert_eq!(message, "Plugin 'a' unavailable after an earlier failure in this run.");

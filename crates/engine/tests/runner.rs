@@ -1,3 +1,6 @@
+#[path = "support/within.rs"]
+mod within;
+
 use std::path::Path;
 use std::time::Duration;
 
@@ -11,6 +14,7 @@ use moonlit_engine::pipeline::{
 use moonlit_engine::plugin::host::HostEventSink;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
+use within::within_limit;
 
 fn fixture_url() -> String {
   let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/test_plugin.wasm");
@@ -48,7 +52,7 @@ async fn load_and_run(yaml: &str, o: PipelineOptions) -> (Result<PipelineSummary
   let pipeline = Pipeline::load(&eng, &manifest(yaml), o, &tx, &CancellationToken::new())
     .await
     .expect("load ok");
-  let result = pipeline.run(tx, CancellationToken::new()).await;
+  let result = within_limit(pipeline.run(tx, CancellationToken::new())).await;
   let events = drain(&mut rx);
   (result, events)
 }
@@ -282,7 +286,7 @@ async fn cancel_before_a_step_stops_with_the_boundary_message() {
     .expect("load ok");
   let cancel = CancellationToken::new();
   cancel.cancel(); // already cancelled before the first boundary check
-  let Err(err) = pipeline.run(tx, cancel).await else {
+  let Err(err) = within_limit(pipeline.run(tx, cancel)).await else {
     panic!("must stop");
   };
   match err {
@@ -313,7 +317,7 @@ async fn cancel_during_execute_stops_with_the_user_message() {
     tokio::time::sleep(Duration::from_millis(150)).await;
     canceller.cancel();
   });
-  let Err(err) = pipeline.run(tx, cancel).await else {
+  let Err(err) = within_limit(pipeline.run(tx, cancel)).await else {
     panic!("must be cancelled");
   };
   match err {
@@ -360,10 +364,7 @@ fn start_logging_load(cancel: CancellationToken) -> (JoinHandle<Result<Pipeline,
 }
 
 async fn failure_of<T>(run: JoinHandle<Result<T, PipelineError>>) -> PipelineError {
-  let result = tokio::time::timeout(Duration::from_secs(30), run)
-    .await
-    .expect("the run ends though nobody reads")
-    .expect("no panic");
+  let result = within_limit(run).await.expect("no panic");
   let Err(err) = result else {
     panic!("must stop");
   };
@@ -391,7 +392,7 @@ async fn a_step_paused_by_an_unread_backlog_still_times_out() {
 }
 
 async fn wait_for_the_first_line(rx: &mut EventReceiver) {
-  tokio::time::timeout(Duration::from_secs(30), async {
+  within_limit(async {
     loop {
       let event = rx.recv().await.expect("the queue closed before the first log line");
       if matches!(event, PipelineEvent::StepLog { message, .. } if message == "line 0") {
@@ -399,8 +400,7 @@ async fn wait_for_the_first_line(rx: &mut EventReceiver) {
       }
     }
   })
-  .await
-  .expect("the first log line arrives within 30 seconds");
+  .await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -463,9 +463,8 @@ async fn a_run_whose_receiver_is_gone_finishes() {
   let pipeline = Pipeline::load(&eng, &manifest(&log_lines_yaml()), opts(), &tx, &CancellationToken::new())
     .await
     .expect("load ok");
-  let summary = tokio::time::timeout(Duration::from_secs(30), pipeline.run(tx, CancellationToken::new()))
+  let summary = within_limit(pipeline.run(tx, CancellationToken::new()))
     .await
-    .expect("the run ends")
     .expect("run ok");
   assert!(summary.successful);
 }
@@ -485,7 +484,7 @@ async fn pipeline_with_a_full_backlog(o: PipelineOptions) -> (Pipeline, EventSen
 async fn a_step_waits_for_the_reader_before_it_starts_and_can_be_canceled() {
   let (pipeline, tx, mut rx) = pipeline_with_a_full_backlog(opts()).await;
   let cancel = CancellationToken::new();
-  let (result, ()) = tokio::join!(biased; pipeline.run(tx, cancel.clone()), async { cancel.cancel() });
+  let (result, ()) = tokio::join!(biased; within_limit(pipeline.run(tx, cancel.clone())), async { cancel.cancel() });
   let Err(err) = result else {
     panic!("must stop");
   };
@@ -501,7 +500,7 @@ async fn a_step_that_waits_for_the_reader_times_out() {
   let mut o = opts();
   o.step_timeout = Some(Duration::from_millis(200));
   let (pipeline, tx, mut rx) = pipeline_with_a_full_backlog(o).await;
-  let Err(err) = pipeline.run(tx, CancellationToken::new()).await else {
+  let Err(err) = within_limit(pipeline.run(tx, CancellationToken::new())).await else {
     panic!("must stop");
   };
   assert_eq!(err.to_string(), "pipeline execution failed: Step 's1' timed out after 200ms");

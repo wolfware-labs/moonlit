@@ -152,22 +152,22 @@ mod tests {
   }
 
   fn fill(sender: &EventSender) -> usize {
-    let mut sent = 0;
-    while sender.has_room(*sender.backlog.borrow()) {
+    for sent in 0..=MAX_BACKLOG / LINE {
+      if !sender.has_room(*sender.backlog.borrow()) {
+        return sent;
+      }
       sender.log("s", LogLevel::Info, &line(sent));
-      sent += 1;
     }
-    sent
+    panic!("the backlog is not full after {MAX_BACKLOG} bytes of lines");
   }
 
   #[tokio::test]
   async fn a_writer_waits_past_the_backlog_and_goes_on_once_a_line_is_read() {
     let (sender, mut receiver) = event_channel();
-    let sent = fill(&sender);
-    assert!(sent <= MAX_BACKLOG / LINE + 1, "{sent}");
+    fill(&sender);
     assert!(is_paused(&sender).await);
 
-    receiver.recv().await.unwrap();
+    receiver.try_recv().unwrap();
 
     assert!(!is_paused(&sender).await);
   }
@@ -182,7 +182,7 @@ mod tests {
       assert!(!writer.is_finished());
 
       if read {
-        receiver.recv().await.unwrap();
+        receiver.try_recv().unwrap();
         tokio::time::timeout(Duration::from_secs(5), writer).await.unwrap().unwrap();
       } else {
         drop(receiver);
@@ -200,14 +200,34 @@ mod tests {
       total: None,
     };
     sender.offer(pull(1));
-    assert_eq!(receiver.recv().await, Some(pull(1)));
+    assert_eq!(receiver.try_recv(), Ok(pull(1)));
     let sent = fill(&sender);
     sender.offer(pull(2));
     for _ in 0..sent {
-      assert!(matches!(receiver.recv().await, Some(PipelineEvent::StepLog { .. })));
+      assert!(matches!(receiver.try_recv(), Ok(PipelineEvent::StepLog { .. })));
     }
     assert!(receiver.try_recv().is_err());
     assert_eq!(*sender.backlog.borrow(), 0);
+  }
+
+  #[test]
+  fn a_blocking_reader_gets_what_was_sent_and_then_the_end() {
+    let (sender, mut receiver) = event_channel();
+    sender.progress("s", "half");
+    drop(sender);
+    let expected = PipelineEvent::StepProgress {
+      step: "s".to_string(),
+      message: "half".to_string(),
+    };
+    assert_eq!(receiver.blocking_recv(), Some(expected));
+    assert_eq!(receiver.blocking_recv(), None);
+  }
+
+  #[tokio::test]
+  async fn a_line_from_outside_a_step_counts_toward_the_backlog() {
+    let (sender, _receiver) = event_channel();
+    sender.log("", LogLevel::Info, &"x".repeat(MAX_BACKLOG));
+    assert!(is_paused(&sender).await);
   }
 
   #[tokio::test]
@@ -233,7 +253,7 @@ mod tests {
       let (sender, mut receiver) = event_channel();
       sender.send(event);
       assert_eq!(is_paused(&sender).await, paused);
-      receiver.recv().await.unwrap();
+      receiver.try_recv().unwrap();
       assert_eq!(*sender.backlog.borrow(), 0);
     }
   }
