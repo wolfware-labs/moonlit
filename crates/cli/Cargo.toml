@@ -57,6 +57,7 @@ wiremock.workspace = true
 sha2.workspace = true
 hex.workspace = true
 criterion.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
 
 [[bench]]
 name = "compat"
@@ -68,6 +69,10 @@ harness = false
 
 [[bench]]
 name = "error_line"
+harness = false
+
+[[bench]]
+name = "log_delivery"
 harness = false
 
 [[bench]]

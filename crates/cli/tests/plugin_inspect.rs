@@ -1,12 +1,15 @@
+#[path = "support/fixtures.rs"]
+mod fixtures;
 #[path = "support/isolated.rs"]
 mod isolated;
 
-const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../engine/tests/fixtures/pdk_sample.wasm");
+use fixtures::{fixture, fixture_url};
 
 #[test]
 fn inspect_prints_metadata_and_middlewares() {
   isolated::moonlit()
-    .args(["plugin", "inspect", FIXTURE])
+    .args(["plugin", "inspect"])
+    .arg(fixture("pdk_sample.wasm"))
     .assert()
     .success()
     .stdout(predicates::str::contains("pdk-sample"))
@@ -17,7 +20,8 @@ fn inspect_prints_metadata_and_middlewares() {
 #[test]
 fn inspect_json_emits_structured_output() {
   let out = isolated::moonlit()
-    .args(["--output", "json", "plugin", "inspect", FIXTURE])
+    .args(["--output", "json", "plugin", "inspect"])
+    .arg(fixture("pdk_sample.wasm"))
     .assert()
     .success()
     .get_output()
@@ -37,7 +41,8 @@ fn inspect_json_emits_structured_output() {
 #[test]
 fn inspect_json_carries_icon_and_io_schemas() {
   let out = isolated::moonlit()
-    .args(["--output", "json", "plugin", "inspect", FIXTURE])
+    .args(["--output", "json", "plugin", "inspect"])
+    .arg(fixture("pdk_sample.wasm"))
     .assert()
     .success()
     .get_output()
@@ -85,12 +90,7 @@ fn inspect_json_carries_icon_and_io_schemas() {
 
 #[test]
 fn inspects_a_component_by_file_ref() {
-  // Absolute path to a committed component fixture, expressed as a file:// ref.
-  let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-    .join("../engine/tests/fixtures/pdk_sample.wasm")
-    .canonicalize()
-    .unwrap();
-  let url = format!("file://{}", fixture.display());
+  let url = fixture_url("pdk_sample.wasm");
   isolated::moonlit()
     .args(["plugin", "inspect", &url, "--output", "plain"])
     .assert()
@@ -107,13 +107,11 @@ fn inspect_rejects_a_non_component() {
     .code(2);
 }
 
-const PERMISSIONS_FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../engine/tests/fixtures/test_plugin.wasm");
-const OLD_WORLD_FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../engine/tests/fixtures/test_plugin_v0_3.wasm");
-
 #[test]
 fn inspect_json_lists_permissions_and_world() {
   let out = isolated::moonlit()
-    .args(["--output", "json", "plugin", "inspect", PERMISSIONS_FIXTURE])
+    .args(["--output", "json", "plugin", "inspect"])
+    .arg(fixture("test_plugin.wasm"))
     .assert()
     .success()
     .get_output()
@@ -133,16 +131,18 @@ fn inspect_json_lists_permissions_and_world() {
 #[test]
 fn inspect_rejects_old_world() {
   isolated::moonlit()
-    .args(["plugin", "inspect", OLD_WORLD_FIXTURE])
+    .args(["plugin", "inspect"])
+    .arg(fixture("test_plugin_v0_3.wasm"))
     .assert()
     .code(2)
     .stderr(predicates::str::contains("moonlit:plugin@0.3.0"))
     .stderr(predicates::str::contains("moonlit:plugin@0.4.0"));
 }
 
-fn inspect_stdout(mode: &str, fixture: &str) -> String {
+fn inspect_stdout(mode: &str, name: &str) -> String {
   let out = isolated::moonlit()
-    .args(["--output", mode, "plugin", "inspect", fixture])
+    .args(["--output", mode, "plugin", "inspect"])
+    .arg(fixture(name))
     .assert()
     .success()
     .get_output()
@@ -154,7 +154,7 @@ fn inspect_stdout(mode: &str, fixture: &str) -> String {
 #[test]
 fn inspect_omits_the_permissions_header_when_there_are_none() {
   for mode in ["plain", "pretty"] {
-    let stdout = inspect_stdout(mode, FIXTURE);
+    let stdout = inspect_stdout(mode, "pdk_sample.wasm");
     assert!(
       !stdout.lines().any(|l| l.trim().eq_ignore_ascii_case("permissions:")),
       "{mode}: {stdout}"
@@ -171,7 +171,7 @@ fn inspect_omits_the_permissions_header_when_there_are_none() {
 #[test]
 fn inspect_lists_permissions_in_plain_and_pretty() {
   for (mode, header) in [("plain", "permissions:"), ("pretty", "Permissions:")] {
-    let stdout = inspect_stdout(mode, PERMISSIONS_FIXTURE);
+    let stdout = inspect_stdout(mode, "test_plugin.wasm");
     assert!(stdout.contains(header), "{mode}: {stdout}");
     assert!(
       stdout.contains("  Connect to the internet (api.example.com): Calls the example API."),

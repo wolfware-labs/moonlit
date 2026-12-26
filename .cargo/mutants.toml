@@ -1,0 +1,3 @@
+# Compiled only on Windows, where this mutant does not build: CtrlC has no Default. petri runs on Linux and would
+# report it as missed on every run.
+exclude_re = ['replace interrupts -> io::Result<tokio::signal::windows::CtrlC> with Ok\(Default::default\(\)\)']

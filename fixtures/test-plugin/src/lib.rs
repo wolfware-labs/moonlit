@@ -50,6 +50,15 @@ impl Guest for Component {
     }
 
     fn init(plugin_config: String) -> Result<(), String> {
+        #[cfg(feature = "log-lines")]
+        log_lines(&plugin_config);
+        #[cfg(feature = "spin-on-init")]
+        if json_field(&plugin_config, "spinOnInit").is_some() {
+            host::log(LogLevel::Info, "spinning");
+            loop {
+                std::hint::spin_loop();
+            }
+        }
         if let Some(program) = json_field(&plugin_config, "execOnInit") {
             try_exec(program);
         }
@@ -100,6 +109,12 @@ impl Guest for Component {
                 None,
             ),
         ];
+        #[cfg(feature = "log-lines")]
+        let middlewares = {
+            let mut all = middlewares;
+            all.push(mw("log-lines", "logs config logLines lines", None, None));
+            all
+        };
         #[cfg(feature = "fs-probe")]
         let middlewares = {
             let mut all = middlewares;
@@ -279,6 +294,16 @@ impl Guest for Component {
                 warnings: vec![],
                 output: vec![("k".to_string(), "not valid json".to_string())],
             },
+            #[cfg(feature = "log-lines")]
+            "log-lines" => {
+                log_lines(&config);
+                MiddlewareResult {
+                    successful: true,
+                    error_message: None,
+                    warnings: vec![],
+                    output: vec![],
+                }
+            }
             #[cfg(feature = "fs-probe")]
             "fs-raw-open" => {
                 // Straight to wasi:filesystem, so the host sees the path as written
@@ -343,6 +368,17 @@ impl Guest for Component {
                 output: vec![],
             },
         }
+    }
+}
+
+/// Logs `line 0`, `line 1` and so on, as many as the config's `logLines` says, each in a host call of its own.
+#[cfg(feature = "log-lines")]
+fn log_lines(config: &str) {
+    let count: usize = json_field(config, "logLines")
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(0);
+    for n in 0..count {
+        host::log(LogLevel::Info, &format!("line {n}"));
     }
 }
 

@@ -1,3 +1,5 @@
+#[path = "support/fixtures.rs"]
+mod fixtures;
 #[path = "support/isolated.rs"]
 mod isolated;
 #[path = "support/oci_mock.rs"]
@@ -7,8 +9,8 @@ mod oci_mock;
 mod terminal;
 
 use std::fs;
-use std::path::{Path, PathBuf};
 
+use fixtures::fixture_bytes;
 use predicates::str::contains;
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -17,13 +19,6 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const WORLD: &str = "moonlit:plugin@0.4.0";
 const OLD_WORLD: &str = "moonlit:plugin@0.3.0";
-
-fn fixture(name: &str) -> Vec<u8> {
-  let path: PathBuf = Path::new(env!("CARGO_MANIFEST_DIR"))
-    .join("../engine/tests/fixtures")
-    .join(name);
-  fs::read(path).expect("fixture exists")
-}
 
 async fn mount(server: &MockServer, markers: &[&str], data: Value) {
   let mut mock = Mock::given(method("POST")).and(path("/graphql"));
@@ -60,7 +55,7 @@ async fn registry_with_worlds(versions: &[(&str, &str, &str)]) -> MockServer {
       } }),
     )
     .await;
-    oci_mock::serve_plugin(&server, "acme/test-plugin", version, &fixture(fixture_name), world).await;
+    oci_mock::serve_plugin(&server, "acme/test-plugin", version, &fixture_bytes(fixture_name), world).await;
   }
   server
 }

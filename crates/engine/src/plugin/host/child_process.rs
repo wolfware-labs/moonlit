@@ -168,6 +168,8 @@ impl ChildProcess {
     });
     c.stdout(Stdio::piped());
     c.stderr(Stdio::piped());
+    // The reader task owns the child, and a runtime that ends drops the task before it can send a kill.
+    c.kill_on_drop(true);
 
     let mut child = c
       .spawn()
@@ -290,6 +292,39 @@ mod tests {
       env: vec![],
       stdin: None,
     }
+  }
+
+  /// Polls `done` until it holds, for 30 seconds at most.
+  fn wait_until(what: &str, done: impl Fn() -> bool) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while !done() {
+      assert!(std::time::Instant::now() < deadline, "{what}");
+      std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+  }
+
+  #[test]
+  fn a_child_is_killed_when_its_runtime_ends() {
+    let dir = tempfile::tempdir().unwrap();
+    let sandbox = ChildSandbox::new(dir.path(), &[], &host_env(&[]));
+    let ticks = || std::fs::metadata(dir.path().join("ticks")).map_or(0, |file| file.len());
+    // Ends by itself after a minute or more, so a failing test leaves nothing behind for long.
+    let script = "i=0; while [ $i -lt 600 ]; do echo tick >> ticks; sleep 0.1; i=$((i+1)); done";
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let child = {
+      let _context = runtime.enter();
+      ChildProcess::start(&sh(script), &sandbox).unwrap()
+    };
+    wait_until("the child starts", || ticks() > 0);
+
+    drop(runtime);
+
+    wait_until("the child ends with its runtime", || {
+      let before = ticks();
+      std::thread::sleep(std::time::Duration::from_secs(1));
+      ticks() == before
+    });
+    drop(child);
   }
 
   #[tokio::test]

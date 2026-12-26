@@ -6,6 +6,8 @@ mod data;
 #[cfg(feature = "runtime")]
 mod error;
 #[cfg(feature = "runtime")]
+mod events;
+#[cfg(feature = "runtime")]
 mod expr;
 #[cfg(feature = "runtime")]
 mod loader;
@@ -20,6 +22,8 @@ mod runner;
 pub(crate) use crate::pipeline::data::PipelineData;
 #[cfg(feature = "runtime")]
 pub use crate::pipeline::error::{IncompatiblePlugin, PipelineError};
+#[cfg(feature = "runtime")]
+pub use crate::pipeline::events::{EventReceiver, EventSender, event_channel};
 #[cfg(feature = "runtime")]
 use crate::pipeline::model::FlatStep;
 #[cfg(feature = "runtime")]
