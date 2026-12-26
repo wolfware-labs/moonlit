@@ -116,9 +116,7 @@ impl Pipeline {
     let started = Instant::now();
 
     match self.execute(step, &config_json, &state.events, cancel).await {
-      ExecOutcome::Cancelled => StepFlow::Stop(PipelineError::Execution(
-        "Pipeline execution was cancelled by the user.".to_string(),
-      )),
+      ExecOutcome::Cancelled => StepFlow::Stop(PipelineError::canceled_by_user()),
       ExecOutcome::TimedOut => {
         let timeout = self.step_timeout.expect("only a configured timeout can elapse");
         let message = format!("Step '{}' timed out after {:?}", step.name, timeout);

@@ -60,9 +60,15 @@ async fn gated_step_skipped(cli_args: Vec<(String, String)>) -> bool {
   let cache = tempfile::tempdir().unwrap();
   let eng = engine(cache.path());
   let (tx, _rx) = event_channel();
-  let pipeline = Pipeline::load(&eng, &manifest(&conditional_yaml()), opts(cli_args), &tx)
-    .await
-    .expect("load ok");
+  let pipeline = Pipeline::load(
+    &eng,
+    &manifest(&conditional_yaml()),
+    opts(cli_args),
+    &tx,
+    &CancellationToken::new(),
+  )
+  .await
+  .expect("load ok");
   let summary = pipeline.run(tx, CancellationToken::new()).await.expect("run ok");
   summary.steps[0].skipped
 }
@@ -94,7 +100,7 @@ async fn http_plugins_report_download_progress_then_come_from_the_cache() {
   let eng = engine(cache.path());
 
   let (tx, mut rx) = event_channel();
-  let first = Pipeline::load(&eng, &manifest(&yaml), opts(vec![]), &tx)
+  let first = Pipeline::load(&eng, &manifest(&yaml), opts(vec![]), &tx, &CancellationToken::new())
     .await
     .expect("download ok");
   let events = drain(&mut rx);
@@ -110,7 +116,7 @@ async fn http_plugins_report_download_progress_then_come_from_the_cache() {
   drop(first);
 
   let (tx, mut rx) = event_channel();
-  let second = Pipeline::load(&eng, &manifest(&yaml), opts(vec![]), &tx)
+  let second = Pipeline::load(&eng, &manifest(&yaml), opts(vec![]), &tx, &CancellationToken::new())
     .await
     .expect("cache hit ok");
   let events = drain(&mut rx);
@@ -136,7 +142,7 @@ async fn a_poisoned_plugin_stops_the_run_without_continue_on_error() {
   let cache = tempfile::tempdir().unwrap();
   let eng = engine(cache.path());
   let (tx, _rx) = event_channel();
-  let pipeline = Pipeline::load(&eng, &manifest(&yaml), opts(vec![]), &tx)
+  let pipeline = Pipeline::load(&eng, &manifest(&yaml), opts(vec![]), &tx, &CancellationToken::new())
     .await
     .expect("load ok");
 

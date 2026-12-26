@@ -21,6 +21,13 @@ fn run_of_a_logging_step(lines: usize) -> String {
   )
 }
 
+fn run_of_a_plugin_that_logs_while_it_loads() -> String {
+  format!(
+    "plugins:\n  - name: tp\n    url: {}\n    permissions:\n      network: [api.example.com]\n    config:\n      logLines: '{LINES}'\nstages:\n  build:\n    - name: s1\n      run: tp.log-lines\n",
+    fixture_url("test_plugin_logs.wasm")
+  )
+}
+
 fn start(yaml: &str, args: &[&str]) -> (isolated::Running, TempDir) {
   let dir = tempfile::tempdir().unwrap();
   let release = dir.path().join("release.yml");
@@ -38,12 +45,18 @@ fn start(yaml: &str, args: &[&str]) -> (isolated::Running, TempDir) {
 
 /// The JSON events a reader sees that stops for three seconds at the plugin's first line, and the exit code.
 fn read_late(yaml: &str, args: &[&str]) -> (Vec<Value>, Option<i32>) {
+  read_late_after(yaml, args, |_| {})
+}
+
+/// [`read_late`], with `act` called with the process id as the pause begins.
+fn read_late_after(yaml: &str, args: &[&str], act: impl Fn(u32)) -> (Vec<Value>, Option<i32>) {
   let (mut run, _dir) = start(yaml, args);
   let stdout = run.stdout.take().unwrap();
   let mut events = Vec::new();
   for line in run.lines(stdout) {
     let event: Value = serde_json::from_str(&line).unwrap();
     if event["message"] == "line 0" {
+      act(run.id());
       std::thread::sleep(Duration::from_secs(3));
     }
     events.push(event);
@@ -74,10 +87,7 @@ fn a_late_reader_gets_every_line_a_step_logs() {
 
 #[test]
 fn a_late_reader_gets_every_line_a_dry_run_logs_while_it_loads() {
-  let yaml = format!(
-    "plugins:\n  - name: tp\n    url: {}\n    permissions:\n      network: [api.example.com]\n    config:\n      logLines: '{LINES}'\nstages:\n  build:\n    - name: s1\n      run: tp.log-lines\n",
-    fixture_url("test_plugin_logs.wasm")
-  );
+  let yaml = run_of_a_plugin_that_logs_while_it_loads();
   let (events, code) = read_late(&yaml, &["run", "--output", "json", "--dry-run"]);
   assert_eq!(logged(&events).len(), LINES);
   assert_eq!(logged(&events), every_line());
@@ -109,6 +119,34 @@ fn a_run_that_times_out_ends_though_nobody_reads() {
     );
     assert_eq!(run.exit_code(), Some(4), "{mode}");
   }
+}
+
+#[cfg(unix)]
+#[test]
+fn one_ctrl_c_ends_a_load_though_nobody_reads() {
+  let yaml = run_of_a_plugin_that_logs_while_it_loads();
+  for args in [&["run", "--output", "json"][..], &["run", "--output", "json", "--dry-run"]] {
+    let (mut run, _dir) = start(&yaml, args);
+    run.wait_for_unread(run.stdout.as_ref().unwrap(), 1024);
+    isolated::interrupt(run.id());
+    assert_eq!(run.exit_code(), Some(4), "{args:?}");
+  }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_late_reader_is_told_that_ctrl_c_ended_the_load() {
+  let yaml = run_of_a_plugin_that_logs_while_it_loads();
+  let args = ["run", "--output", "json", "--dry-run"];
+  let (events, code) = read_late_after(&yaml, &args, isolated::interrupt);
+  assert!(logged(&events).len() < LINES, "the load ran to its end");
+  let last = events.last().unwrap();
+  assert_eq!(last["type"], "error");
+  assert!(
+    last.to_string().contains("Pipeline execution was cancelled by the user."),
+    "{last}"
+  );
+  assert_eq!(code, Some(4));
 }
 
 #[cfg(unix)]

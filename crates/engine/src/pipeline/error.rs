@@ -41,6 +41,10 @@ pub enum PipelineError {
 }
 
 impl PipelineError {
+  pub(crate) fn canceled_by_user() -> Self {
+    Self::Execution("Pipeline execution was cancelled by the user.".to_string())
+  }
+
   /// The same error with the plugin-sourced text escaped so it can be printed to a terminal.
   #[must_use]
   pub fn for_terminal(self) -> Self {

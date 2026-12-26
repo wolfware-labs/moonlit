@@ -45,7 +45,9 @@ fn drain(rx: &mut EventReceiver) -> Vec<PipelineEvent> {
 async fn load_and_run(yaml: &str, o: PipelineOptions) -> (Result<PipelineSummary, PipelineError>, Vec<PipelineEvent>) {
   let eng = Engine::new(EngineSettings::default()).unwrap();
   let (tx, mut rx) = event_channel();
-  let pipeline = Pipeline::load(&eng, &manifest(yaml), o, &tx).await.expect("load ok");
+  let pipeline = Pipeline::load(&eng, &manifest(yaml), o, &tx, &CancellationToken::new())
+    .await
+    .expect("load ok");
   let result = pipeline.run(tx, CancellationToken::new()).await;
   let events = drain(&mut rx);
   (result, events)
@@ -275,7 +277,9 @@ async fn cancel_before_a_step_stops_with_the_boundary_message() {
     "name: d\nplugins:\n  - name: tp\n    url: {url}\n    permissions:\n      network: [api.example.com]\nstages:\n  build:\n    - name: s1\n      run: tp.log-and-output\n",
     url = fixture_url()
   );
-  let pipeline = Pipeline::load(&eng, &manifest(&yaml), opts(), &tx).await.expect("load ok");
+  let pipeline = Pipeline::load(&eng, &manifest(&yaml), opts(), &tx, &CancellationToken::new())
+    .await
+    .expect("load ok");
   let cancel = CancellationToken::new();
   cancel.cancel(); // already cancelled before the first boundary check
   let Err(err) = pipeline.run(tx, cancel).await else {
@@ -295,7 +299,9 @@ async fn cancel_during_execute_stops_with_the_user_message() {
     "name: d\nplugins:\n  - name: tp\n    url: {url}\n    permissions:\n      network: [api.example.com]\nstages:\n  build:\n    - name: slow\n      run: tp.sleep\n      config:\n        ms: \"600000\"\n",
     url = fixture_url()
   );
-  let pipeline = Pipeline::load(&eng, &manifest(&yaml), opts(), &tx).await.expect("load ok");
+  let pipeline = Pipeline::load(&eng, &manifest(&yaml), opts(), &tx, &CancellationToken::new())
+    .await
+    .expect("load ok");
   let cancel = CancellationToken::new();
   let canceller = cancel.clone();
   tokio::spawn(async move {
@@ -335,13 +341,25 @@ async fn start_logging(
 ) -> (JoinHandle<Result<PipelineSummary, PipelineError>>, EventReceiver) {
   let eng = Engine::new(EngineSettings::default()).unwrap();
   let (tx, rx) = event_channel();
-  let pipeline = Pipeline::load(&eng, &manifest(&log_lines_yaml()), o, &tx)
+  let pipeline = Pipeline::load(&eng, &manifest(&log_lines_yaml()), o, &tx, &CancellationToken::new())
     .await
     .expect("load ok");
   (tokio::spawn(pipeline.run(tx, cancel)), rx)
 }
 
-async fn failure_of(run: JoinHandle<Result<PipelineSummary, PipelineError>>) -> PipelineError {
+fn start_logging_load(cancel: CancellationToken) -> (JoinHandle<Result<Pipeline, PipelineError>>, EventReceiver) {
+  let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/test_plugin_logs.wasm");
+  let yaml = format!(
+    "plugins:\n  - name: tp\n    url: file://{}\n    permissions:\n      network: [api.example.com]\n    config:\n      logLines: '{LOGGED}'\nstages:\n  build:\n    - name: s1\n      run: tp.log-lines\n",
+    fixture.display()
+  );
+  let eng = Engine::new(EngineSettings::default()).unwrap();
+  let (tx, rx) = event_channel();
+  let load = tokio::spawn(async move { Pipeline::load(&eng, &manifest(&yaml), opts(), &tx, &cancel).await });
+  (load, rx)
+}
+
+async fn failure_of<T>(run: JoinHandle<Result<T, PipelineError>>) -> PipelineError {
   let result = tokio::time::timeout(Duration::from_secs(30), run)
     .await
     .expect("the run ends though nobody reads")
@@ -372,10 +390,7 @@ async fn a_step_paused_by_an_unread_backlog_still_times_out() {
   assert!(matches!(events.last(), Some(PipelineEvent::PipelineFinished { .. })));
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_step_paused_by_an_unread_backlog_is_still_canceled() {
-  let cancel = CancellationToken::new();
-  let (run, mut rx) = start_logging(opts(), cancel.clone()).await;
+async fn wait_for_the_first_line(rx: &mut EventReceiver) {
   tokio::time::timeout(Duration::from_secs(30), async {
     loop {
       let event = rx.recv().await.expect("the queue closed before the first log line");
@@ -386,6 +401,13 @@ async fn a_step_paused_by_an_unread_backlog_is_still_canceled() {
   })
   .await
   .expect("the first log line arrives within 30 seconds");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_step_paused_by_an_unread_backlog_is_still_canceled() {
+  let cancel = CancellationToken::new();
+  let (run, mut rx) = start_logging(opts(), cancel.clone()).await;
+  wait_for_the_first_line(&mut rx).await;
   tokio::time::sleep(Duration::from_secs(1)).await;
   assert!(!run.is_finished());
   cancel.cancel();
@@ -400,11 +422,45 @@ async fn a_step_paused_by_an_unread_backlog_is_still_canceled() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_load_paused_by_an_unread_backlog_is_canceled() {
+  let cancel = CancellationToken::new();
+  let (load, mut rx) = start_logging_load(cancel.clone());
+  wait_for_the_first_line(&mut rx).await;
+  tokio::time::sleep(Duration::from_secs(1)).await;
+  assert!(!load.is_finished());
+  cancel.cancel();
+  let err = failure_of(load).await;
+  assert_eq!(
+    err.to_string(),
+    "pipeline execution failed: Pipeline execution was cancelled by the user."
+  );
+  assert_eq!(err.exit_code(), 4);
+  let events = drain(&mut rx);
+  let kept = logged(&events);
+  assert!(kept > 0 && kept < LOGGED, "the backlog paused the plugin: {kept}");
+  assert!(!events.iter().any(|e| matches!(e, PipelineEvent::PipelineFinished { .. })));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_load_whose_token_is_already_canceled_starts_no_plugin() {
+  let cancel = CancellationToken::new();
+  cancel.cancel();
+  let (load, mut rx) = start_logging_load(cancel);
+  let err = failure_of(load).await;
+  assert_eq!(
+    err.to_string(),
+    "pipeline execution failed: Pipeline execution was cancelled by the user."
+  );
+  assert_eq!(err.exit_code(), 4);
+  assert!(drain(&mut rx).is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_run_whose_receiver_is_gone_finishes() {
   let eng = Engine::new(EngineSettings::default()).unwrap();
   let (tx, rx) = event_channel();
   drop(rx);
-  let pipeline = Pipeline::load(&eng, &manifest(&log_lines_yaml()), opts(), &tx)
+  let pipeline = Pipeline::load(&eng, &manifest(&log_lines_yaml()), opts(), &tx, &CancellationToken::new())
     .await
     .expect("load ok");
   let summary = tokio::time::timeout(Duration::from_secs(30), pipeline.run(tx, CancellationToken::new()))
@@ -418,7 +474,7 @@ async fn a_run_whose_receiver_is_gone_finishes() {
 async fn pipeline_with_a_full_backlog(o: PipelineOptions) -> (Pipeline, EventSender, EventReceiver) {
   let eng = Engine::new(EngineSettings::default()).unwrap();
   let (tx, rx) = event_channel();
-  let pipeline = Pipeline::load(&eng, &manifest(&log_lines_yaml()), o, &tx)
+  let pipeline = Pipeline::load(&eng, &manifest(&log_lines_yaml()), o, &tx, &CancellationToken::new())
     .await
     .expect("load ok");
   tx.log("filler", LogLevel::Info, &"x".repeat(1024 * 1024));

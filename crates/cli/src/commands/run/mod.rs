@@ -86,7 +86,7 @@ async fn execute(
   cancel: CancellationToken,
   load_only: bool,
 ) -> Result<(), PipelineError> {
-  let pipeline = Pipeline::load(engine, manifest, opts, &events).await?;
+  let pipeline = Pipeline::load(engine, manifest, opts, &events, &cancel).await?;
   if load_only {
     return Ok(());
   }

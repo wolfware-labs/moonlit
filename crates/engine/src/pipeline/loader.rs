@@ -16,6 +16,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::task::JoinSet;
+use tokio_util::sync::CancellationToken;
 
 struct PluginRequest {
   name: String,
@@ -48,7 +49,23 @@ struct LoadedPlugin {
 }
 
 impl Pipeline {
+  /// Resolves and starts the plugins. Once `cancel` is canceled, the load stops, even while a plugin waits for the
+  /// reader of `events`.
   pub async fn load(
+    engine: &Engine,
+    manifest: &PipelineManifest,
+    opts: PipelineOptions,
+    events: &EventSender,
+    cancel: &CancellationToken,
+  ) -> Result<Self, PipelineError> {
+    tokio::select! {
+      biased;
+      () = cancel.cancelled() => Err(PipelineError::canceled_by_user()),
+      loaded = Self::load_to_end(engine, manifest, opts, events) => loaded,
+    }
+  }
+
+  async fn load_to_end(
     engine: &Engine,
     manifest: &PipelineManifest,
     opts: PipelineOptions,

@@ -1,6 +1,7 @@
 use std::fmt::Write;
 use std::hint::black_box;
 use std::sync::Arc;
+use std::time::Duration;
 
 use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
 use moonlit_engine::engine::Engine;
@@ -8,7 +9,7 @@ use moonlit_engine::engine::config::EngineSettings;
 use moonlit_engine::logging::LogLevel;
 use moonlit_engine::pipeline::config::{FilesystemAccess, Permissions, parse_config};
 use moonlit_engine::pipeline::manifest::PipelineManifest;
-use moonlit_engine::pipeline::{EventReceiver, Pipeline, PipelineOptions, event_channel};
+use moonlit_engine::pipeline::{EventReceiver, Pipeline, PipelineEvent, PipelineOptions, event_channel};
 use moonlit_engine::plugin::host::{HostEventSink, NullSink, ReleaseContext, drive_relative, load_machine_trust};
 use moonlit_engine::plugin::permissions::{DeclaredPermission, PermissionKind, uncovered_required};
 use moonlit_engine::plugin::{Plugin, PluginInstanceConfig};
@@ -270,11 +271,64 @@ fn load_pipeline(c: &mut Criterion) {
       |(sender, receiver)| {
         let reader = count_events(&rt, receiver);
         let pipeline = rt
-          .block_on(Pipeline::load(&engine, &manifest, pipeline_options(), &sender))
+          .block_on(Pipeline::load(
+            &engine,
+            &manifest,
+            pipeline_options(),
+            &sender,
+            &CancellationToken::new(),
+          ))
           .unwrap_or_else(|e| panic!("load: {e}"));
         drop(pipeline);
         drop(sender);
         rt.block_on(reader).expect("reader")
+      },
+      BatchSize::PerIteration,
+    );
+  });
+}
+
+fn cancel_load(c: &mut Criterion) {
+  const LOGGED: usize = 5000;
+  let rt = Runtime::new().expect("tokio runtime");
+  let (engine, _cache) = engine();
+  let fixture = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/test_plugin_logs.wasm");
+  let filler = "x".repeat(1024 * 1024);
+  c.bench_function("cancel_load", |b| {
+    b.iter_batched(
+      || {
+        let manifest = PipelineManifest {
+          working_dir: std::env::temp_dir(),
+          file_name: "release.yml".to_string(),
+          content: format!(
+            "plugins:\n  - name: tp\n    url: file://{fixture}\n    permissions:\n      network: [api.example.com]\n    config:\n      logLines: '{LOGGED}'\nstages:\n  build:\n    - name: s1\n      run: tp.log-lines\n"
+          ),
+        };
+        let (sender, mut receiver) = event_channel();
+        let sink = sender.clone();
+        let cancel = CancellationToken::new();
+        let token = cancel.clone();
+        let engine = engine.clone();
+        let load = rt.spawn(async move { Pipeline::load(&engine, &manifest, pipeline_options(), &sender, &token).await });
+        rt.block_on(async {
+          tokio::time::timeout(Duration::from_secs(30), async {
+            loop {
+              let event = receiver.recv().await.expect("event");
+              if matches!(event, PipelineEvent::StepLog { .. }) {
+                break;
+              }
+            }
+          })
+          .await
+          .expect("the plugin logs while loading");
+        });
+        sink.log("filler", LogLevel::Info, &filler);
+        (cancel, load, receiver)
+      },
+      |(cancel, load, receiver)| {
+        cancel.cancel();
+        assert!(rt.block_on(load).expect("load task").is_err());
+        receiver
       },
       BatchSize::PerIteration,
     );
@@ -292,7 +346,13 @@ fn run_pipeline(c: &mut Criterion) {
         let (sender, receiver) = event_channel();
         let reader = count_events(&rt, receiver);
         let pipeline = rt
-          .block_on(Pipeline::load(&engine, &manifest, pipeline_options(), &sender))
+          .block_on(Pipeline::load(
+            &engine,
+            &manifest,
+            pipeline_options(),
+            &sender,
+            &CancellationToken::new(),
+          ))
           .unwrap_or_else(|e| panic!("load: {e}"));
         (pipeline, sender, reader)
       },
@@ -316,6 +376,7 @@ criterion_group!(
   exec_program_checks,
   deliver_log_lines,
   load_pipeline,
+  cancel_load,
   run_pipeline
 );
 criterion_main!(benches);
