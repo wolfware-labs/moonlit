@@ -10,14 +10,14 @@ use tokio::sync::{mpsc, watch};
 /// How many bytes of events may wait for the reader before a plugin that logs is paused.
 const MAX_BACKLOG: usize = 256 * 1024;
 
-struct Queued {
-  event: PipelineEvent,
-  size: usize,
+enum Queued {
+  Event { event: PipelineEvent, size: usize },
+  End,
 }
 
-/// Opens the queue a pipeline writes its events to. Nothing sent is lost while the receiver lives. A plugin that logs
-/// waits while more than 256 KiB of events are unread, so the caller must read during `Pipeline::load` and
-/// `Pipeline::run`, or drop the receiver, which ends every wait.
+/// Opens the queue a pipeline writes its events to. Nothing sent before [`EventSender::finish`] is lost while the
+/// receiver lives. A plugin that logs waits while more than 256 KiB of events are unread, so the caller must read
+/// during `Pipeline::load` and `Pipeline::run`, or drop the receiver, which ends every wait.
 #[must_use]
 pub fn event_channel() -> (EventSender, EventReceiver) {
   let (queue, unread) = mpsc::unbounded_channel();
@@ -26,7 +26,11 @@ pub fn event_channel() -> (EventSender, EventReceiver) {
     queue,
     backlog: backlog.clone(),
   };
-  (sender, EventReceiver { queue: unread, backlog })
+  let receiver = EventReceiver {
+    queue: Some(unread),
+    backlog,
+  };
+  (sender, receiver)
 }
 
 #[derive(Clone)]
@@ -43,7 +47,13 @@ impl EventSender {
       *backlog += size;
       false
     });
-    let _ = self.queue.send(Queued { event, size });
+    let _ = self.queue.send(Queued::Event { event, size });
+  }
+
+  /// Ends the queue after what was sent so far, though a plugin may still hold a sender. Only the owner of the run
+  /// calls this, once the run has returned: the reader never sees what is sent later.
+  pub fn finish(self) {
+    let _ = self.queue.send(Queued::End);
   }
 
   /// Queues a progress update only when there is room. Later updates replace the same status.
@@ -85,41 +95,52 @@ impl HostEventSink for EventSender {
 }
 
 pub struct EventReceiver {
-  queue: mpsc::UnboundedReceiver<Queued>,
+  /// `None` once the end was read.
+  queue: Option<mpsc::UnboundedReceiver<Queued>>,
   backlog: watch::Sender<usize>,
 }
 
 impl EventReceiver {
-  /// The next event, or `None` once every sender is gone and the queue is empty.
+  /// The next event, or `None` from the end on: [`EventSender::finish`], or the last event once every sender is gone.
   pub async fn recv(&mut self) -> Option<PipelineEvent> {
-    let queued = self.queue.recv().await?;
-    Some(self.take(queued))
+    let queued = self.queue.as_mut()?.recv().await?;
+    self.take(queued)
   }
 
   /// [`EventReceiver::recv`] for a reader on a thread of its own, such as one that writes to a terminal.
   pub fn blocking_recv(&mut self) -> Option<PipelineEvent> {
-    let queued = self.queue.blocking_recv()?;
-    Some(self.take(queued))
+    let queued = self.queue.as_mut()?.blocking_recv()?;
+    self.take(queued)
   }
 
   pub fn try_recv(&mut self) -> Result<PipelineEvent, TryRecvError> {
-    let queued = self.queue.try_recv()?;
-    Ok(self.take(queued))
+    let queue = self.queue.as_mut().ok_or(TryRecvError::Disconnected)?;
+    let queued = queue.try_recv()?;
+    self.take(queued).ok_or(TryRecvError::Disconnected)
   }
 
-  fn take(&self, queued: Queued) -> PipelineEvent {
+  fn take(&mut self, queued: Queued) -> Option<PipelineEvent> {
+    let Queued::Event { event, size } = queued else {
+      self.close();
+      return None;
+    };
     self.backlog.send_if_modified(|backlog| {
-      *backlog -= queued.size;
+      *backlog -= size;
       *backlog <= MAX_BACKLOG
     });
-    queued.event
+    Some(event)
+  }
+
+  /// Drops the queue with what is left in it, then wakes the waiting writers, which find it closed.
+  fn close(&mut self) {
+    self.queue = None;
+    self.backlog.send_modify(|_| {});
   }
 }
 
 impl Drop for EventReceiver {
   fn drop(&mut self) {
-    self.queue.close();
-    self.backlog.send_modify(|_| {});
+    self.close();
   }
 }
 
@@ -189,6 +210,38 @@ mod tests {
         tokio::time::timeout(Duration::from_secs(5), writer).await.unwrap().unwrap();
       }
     }
+  }
+
+  #[tokio::test]
+  async fn the_reader_stops_at_the_end_though_a_plugin_still_sends() {
+    let (sender, mut receiver) = event_channel();
+    let plugin = sender.clone();
+    sender.log("s", LogLevel::Info, "last");
+    sender.finish();
+    plugin.log("s", LogLevel::Info, "late");
+
+    assert!(matches!(receiver.try_recv(), Ok(PipelineEvent::StepLog { message, .. }) if message == "last"));
+    assert_eq!(receiver.try_recv(), Err(TryRecvError::Disconnected));
+
+    // The first `try_recv` past the end closed the queue, so neither of these can wait.
+    assert_eq!(receiver.try_recv(), Err(TryRecvError::Disconnected));
+    assert_eq!(receiver.recv().await, None);
+    plugin.log("s", LogLevel::Info, "later");
+    assert_eq!(receiver.try_recv(), Err(TryRecvError::Disconnected));
+  }
+
+  #[tokio::test(flavor = "multi_thread")]
+  async fn the_end_wakes_a_writer_that_waits_behind_it() {
+    let (sender, mut receiver) = event_channel();
+    sender.clone().finish();
+    fill(&sender);
+    let writer = tokio::spawn(async move { sender.room().await });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(!writer.is_finished());
+
+    assert_eq!(receiver.try_recv(), Err(TryRecvError::Disconnected));
+
+    tokio::time::timeout(Duration::from_secs(5), writer).await.unwrap().unwrap();
   }
 
   #[tokio::test]

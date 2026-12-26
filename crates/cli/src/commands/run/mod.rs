@@ -56,7 +56,9 @@ pub async fn run(output: Option<OutputMode>, verbose: bool, args: RunArgs) -> i3
   let (events, unread) = event_channel();
   let output = Output::start(render::for_mode(output, verbose), header, unread);
 
-  let outcome = execute(&engine, &manifest, opts, events, cancel.clone(), args.dry_run).await;
+  let outcome = execute(&engine, &manifest, opts, events.clone(), cancel.clone(), args.dry_run).await;
+  // The one place that ends the queue. A plugin that still computes holds a sender and would keep it open.
+  events.finish();
   let code = exit_code(&outcome);
   let timed_out = matches!(outcome, Err(PipelineError::StepTimedOut(_)));
   let report = match outcome {

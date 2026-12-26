@@ -61,6 +61,9 @@ fn one_ctrl_c_ends_a_load_whose_plugin_never_yields() {
   isolated::interrupt(run.id());
 
   assert_eq!(run.exit_code(), Some(4));
+  let last = lines.last().expect("the run prints why it ended");
+  assert!(last.contains("\"type\":\"error\""), "{last}");
+  assert!(last.contains("Pipeline execution was cancelled by the user."), "{last}");
 }
 
 #[test]

@@ -61,7 +61,9 @@ fn print_log_lines(c: &mut Criterion) {
           sender.log("compile", LogLevel::Info, "compiling");
           sender.ready().await;
         }
-        drop(sender);
+        // A sender outlives the end, as when a plugin still computes.
+        let _plugin = sender.clone();
+        sender.finish();
         assert!(output.finish(None, pending()).await);
       });
       assert_eq!(count.try_recv().unwrap(), LINES);
