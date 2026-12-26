@@ -22,5 +22,11 @@ The `host_filesystem` test uses the `fs-probe` feature, which adds the `fs-probe
     cargo build --target wasm32-wasip2 --release --features fs-probe
     cp target/wasm32-wasip2/release/test_plugin.wasm ../../crates/engine/tests/fixtures/test_plugin_fs.wasm
 
+The Ctrl-C test uses the `spin-on-init` feature. With the `spinOnInit` plugin setting,
+the plugin logs one line and then spins without yielding.
+
+    cargo build --target wasm32-wasip2 --release --features spin-on-init
+    cp target/wasm32-wasip2/release/test_plugin.wasm ../../crates/engine/tests/fixtures/test_plugin_spin.wasm
+
 Requires: `rustup target add wasm32-wasip2`. Verify with `wasm-tools validate` and
 `wasm-tools print <wasm> | head -1` (must start with `(component`).

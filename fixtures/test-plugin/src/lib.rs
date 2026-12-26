@@ -52,6 +52,13 @@ impl Guest for Component {
     fn init(plugin_config: String) -> Result<(), String> {
         #[cfg(feature = "log-lines")]
         log_lines(&plugin_config);
+        #[cfg(feature = "spin-on-init")]
+        if json_field(&plugin_config, "spinOnInit").is_some() {
+            host::log(LogLevel::Info, "spinning");
+            loop {
+                std::hint::spin_loop();
+            }
+        }
         if let Some(program) = json_field(&plugin_config, "execOnInit") {
             try_exec(program);
         }
