@@ -91,6 +91,7 @@ fn execute_middleware(c: &mut Criterion) {
       "log-and-output",
       serde_json::json!({ "name": "acme-service", "version": "1.4.0" }),
     ),
+    ("run_program", FIXTURE, "run-process", serde_json::json!({})),
     (
       "execute_pdk_sample",
       PDK_SAMPLE,
