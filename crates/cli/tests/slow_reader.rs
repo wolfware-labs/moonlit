@@ -6,7 +6,7 @@ mod fixtures;
 mod isolated;
 
 use std::process::Stdio;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use fixtures::fixture_url;
 use serde_json::Value;
@@ -83,6 +83,19 @@ fn a_late_reader_gets_every_line_a_step_logs() {
   assert_eq!(logged(&events).len(), LINES);
   assert_eq!(logged(&events), every_line());
   assert_eq!(code, Some(0));
+}
+
+#[test]
+fn a_run_that_nobody_canceled_exits_right_after_its_last_event() {
+  let (mut run, _dir) = start(&run_of_a_logging_step(1), &["run", "--output", "json"]);
+  let stdout = run.stdout.take().unwrap();
+  let last = run.lines(stdout).find(|line| line.contains("pipeline_finished"));
+  assert!(last.is_some(), "the run prints its end");
+  let printed = Instant::now();
+  assert_eq!(run.exit_code(), Some(0));
+  // A canceled run may wait five seconds for the Ctrl-C line. This one has none to wait for.
+  let waited = printed.elapsed();
+  assert!(waited < Duration::from_secs(3), "{waited:?}");
 }
 
 #[test]
