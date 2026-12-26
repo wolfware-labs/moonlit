@@ -8,8 +8,9 @@ mod isolated;
 mod sleeping;
 
 use sleeping::sleeping_release;
+use std::os::unix::fs::PermissionsExt;
 use std::process::Stdio;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
 fn start(name: &str) -> (isolated::Running, TempDir) {
@@ -22,6 +23,80 @@ fn start(name: &str) -> (isolated::Running, TempDir) {
       .stdout(Stdio::null());
   });
   (run, dir)
+}
+
+/// Starts a run of `yaml` whose events go to a pipe, with `bin` in the release's folder first on its `PATH`.
+fn start_json(yaml: &str) -> (isolated::Running, TempDir) {
+  start_json_in(tempfile::tempdir().unwrap(), yaml)
+}
+
+fn start_json_in(dir: TempDir, yaml: &str) -> (isolated::Running, TempDir) {
+  let release = dir.path().join("release.yml");
+  std::fs::write(&release, yaml).unwrap();
+  let host = std::env::var_os("PATH").unwrap();
+  let folders = std::iter::once(dir.path().join("bin")).chain(std::env::split_paths(&host));
+  let run = isolated::start(|command| {
+    command
+      .args(["run", "--output", "json", "-f"])
+      .arg(&release)
+      .env("PATH", std::env::join_paths(folders).unwrap())
+      .stdout(Stdio::piped())
+      .stderr(Stdio::null());
+  });
+  (run, dir)
+}
+
+#[test]
+fn one_ctrl_c_ends_a_load_whose_plugin_never_yields() {
+  let (mut run, _dir) = start_json(&format!(
+    "plugins:\n  - name: tp\n    url: {}\n    permissions:\n      network: [api.example.com]\n    config:\n      spinOnInit: 'true'\nstages:\n  build:\n    - name: s1\n      run: tp.log-and-output\n",
+    fixtures::fixture_url("test_plugin_spin.wasm")
+  ));
+  let stdout = run.stdout.take().unwrap();
+  let mut lines = run.lines(stdout);
+  lines
+    .find(|line| line.contains("\"spinning\""))
+    .expect("the plugin begins to spin before stdout closes");
+
+  isolated::interrupt(run.id());
+
+  assert_eq!(run.exit_code(), Some(4));
+}
+
+#[test]
+fn a_program_a_plugin_started_ends_with_a_canceled_load() {
+  let dir = tempfile::tempdir().unwrap();
+  let bin = dir.path().join("bin");
+  std::fs::create_dir(&bin).unwrap();
+  let ticker = bin.join("ticker");
+  let script = "#!/bin/sh\ni=0; while [ $i -lt 600 ]; do echo tick >> ticks; sleep 0.1; i=$((i+1)); done\n";
+  std::fs::write(&ticker, script).unwrap();
+  std::fs::set_permissions(&ticker, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+  let yaml = format!(
+    "plugins:\n  - name: tp\n    url: {}\n    permissions:\n      network: [api.example.com]\n      exec: [ticker]\n    config:\n      execOnInit: ticker\nstages:\n  build:\n    - name: s1\n      run: tp.log-and-output\n",
+    fixtures::fixture_url("test_plugin.wasm")
+  );
+  let (mut run, dir) = start_json_in(dir, &yaml);
+  let ticks = || std::fs::metadata(dir.path().join("ticks")).map_or(0, |file| file.len());
+  let deadline = Instant::now() + Duration::from_secs(30);
+  while ticks() == 0 {
+    assert!(Instant::now() < deadline, "the program starts");
+    std::thread::sleep(Duration::from_millis(50));
+  }
+
+  isolated::interrupt(run.id());
+  assert_eq!(run.exit_code(), Some(4));
+
+  let deadline = Instant::now() + Duration::from_secs(30);
+  loop {
+    let before = ticks();
+    std::thread::sleep(Duration::from_secs(1));
+    if ticks() == before {
+      break;
+    }
+    assert!(Instant::now() < deadline, "the program ends with the canceled load");
+  }
 }
 
 #[test]
