@@ -1,14 +1,20 @@
 # pdk-sample: Moonlit SDK integration fixture
 
-A plugin written on `moonlit-pdk`, built to a `wasm32-wasip2` component
-and used by `crates/engine/tests/pdk_sample.rs`. Excluded from the workspace so the
-engine build/CI never needs the wasm target.
+This plugin uses `moonlit-pdk` and builds as a `wasm32-wasip2` component.
+The kit tests in `crates/engine/tests/pdk_sample.rs` and
+`crates/engine/tests/pdk_utils.rs` load this component. The sample stays
+outside the workspace.
+CI's `check` job builds it from source before running the tests.
 
 ## Regenerate the committed artifact
 
+The checked-in component uses Rust 1.97.0. Rebuild it with the same toolchain
+in the same checkout so the diff reflects source changes.
+
+    rustup target add wasm32-wasip2 --toolchain 1.97.0
     cd fixtures/pdk-sample
-    cargo build --target wasm32-wasip2 --release
+    cargo +1.97.0 build --locked --target wasm32-wasip2 --release
     cp target/wasm32-wasip2/release/pdk_sample.wasm ../../crates/engine/tests/fixtures/pdk_sample.wasm
 
-Requires: `rustup target add wasm32-wasip2`. Verify with `wasm-tools validate`
+Verify with `wasm-tools validate`
 and `wasm-tools print <wasm> | head -1` (must start with `(component`).

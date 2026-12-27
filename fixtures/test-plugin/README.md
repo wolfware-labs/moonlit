@@ -1,8 +1,9 @@
 # test-plugin: Moonlit host test fixture
 
 A wit-bindgen guest implementing `world plugin` (`moonlit:plugin@0.4.0`), built to a
-`wasm32-wasip2` component and used by the engine's `host` integration tests. It is
-excluded from the workspace so the engine build/CI never needs the wasm target.
+`wasm32-wasip2` component and used by the engine's `host` integration tests. This
+fixture stays outside the workspace so the engine can use the checked-in
+component without building it from source.
 
 ## Regenerate the committed artifact
 
