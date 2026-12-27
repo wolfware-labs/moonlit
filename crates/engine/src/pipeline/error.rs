@@ -19,7 +19,7 @@ pub enum PipelineError {
   #[diagnostic(code(moonlit::pipeline::plugin_load))]
   PluginLoad { plugin: String, message: String },
 
-  #[error("{} plugin(s) target a different plugin contract than this CLI ({})", .0.len(), .0.first().map_or("", |p| p.engine_world.as_str()))]
+  #[error("{} plugin(s) target a plugin contract this CLI does not support; it supports {}", .0.len(), .0.first().map_or("", |p| p.engine_world.as_str()))]
   #[diagnostic(code(moonlit::pipeline::incompatible_plugins))]
   IncompatiblePlugins(Vec<IncompatiblePlugin>),
 
@@ -107,7 +107,7 @@ mod tests {
   fn incompatible_plugins_message_counts_plugins_and_names_the_engine_world() {
     assert_eq!(
       incompatible_plugins().to_string(),
-      "2 plugin(s) target a different plugin contract than this CLI (moonlit:plugin@0.4.0)"
+      "2 plugin(s) target a plugin contract this CLI does not support; it supports moonlit:plugin@0.4.0"
     );
   }
 
