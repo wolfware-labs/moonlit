@@ -162,21 +162,34 @@ impl Middleware for HttpGet {
 #[serde(rename_all = "camelCase", default)]
 struct HttpPostInput {
     url: String,
+    #[serde(default = "default_method")]
+    method: String,
     size: usize,
     declared_length: Option<usize>,
     timeout_ms: Option<u64>,
+}
+
+fn default_method() -> String {
+    "POST".to_string()
 }
 
 #[derive(Default)]
 struct HttpPost;
 impl Middleware for HttpPost {
     const NAME: &'static str = "http-post";
-    const DESCRIPTION: &'static str = "POST a body and return status + body";
+    const DESCRIPTION: &'static str =
+        "Send a body with POST (default), GET or PATCH and return status + body";
     type Input = HttpPostInput;
     type Output = HttpGetOutput;
     fn execute(&self, ctx: &Context, input: Self::Input) -> MiddlewareResult<Self::Output> {
+        let request = match input.method.as_str() {
+            "POST" => ctx.http().post(input.url),
+            "GET" => ctx.http().get(input.url),
+            "PATCH" => ctx.http().patch(input.url),
+            other => return MiddlewareResult::failure(format!("unsupported method: {other}")),
+        };
         let body = (0..=250).cycle().take(input.size).collect::<Vec<u8>>();
-        let mut request = ctx.http().post(input.url).body_bytes(body);
+        let mut request = request.body_bytes(body);
         if let Some(length) = input.declared_length {
             request = request.header("content-length", length.to_string());
         }

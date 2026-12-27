@@ -130,6 +130,11 @@ impl Request<'_> {
     let (scheme, authority, path_with_query) = parse_url(&self.url)?;
     check_content_length(&self.headers, self.body.as_ref().map_or(0, Vec::len))?;
     let mut headers = self.headers;
+    if let Some(body) = &self.body {
+      if !headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("content-length")) {
+        headers.push(("content-length".to_string(), body.len().to_string()));
+      }
+    }
     if !headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("accept-encoding")) {
       headers.push(("accept-encoding".to_string(), "gzip".to_string()));
     }
@@ -287,6 +292,63 @@ mod tests {
         .iter()
         .any(|(k, v)| k == "content-type" && v == "application/json")
     );
+  }
+
+  fn content_lengths(request: &HttpRequestData) -> Vec<(&str, &str)> {
+    request
+      .headers
+      .iter()
+      .filter(|(name, _)| name.eq_ignore_ascii_case("content-length"))
+      .map(|(name, value)| (name.as_str(), value.as_str()))
+      .collect()
+  }
+
+  #[test]
+  fn a_body_gets_a_content_length_even_when_empty() {
+    let host = MockHost::new()
+      .with_http_response(201, b"")
+      .with_http_response(201, b"")
+      .with_http_response(201, b"");
+    let ctx = Context::new(&host, "/w".into(), "s".into());
+    let http = ctx.http();
+    let url = "https://h/upload";
+    http.get(url).body_bytes(b"hello".to_vec()).send().unwrap();
+    http.post(url).body_bytes(b"post".to_vec()).send().unwrap();
+    http.post(url).body_bytes(vec![]).send().unwrap();
+    let requests = host.recorded_requests();
+    assert_eq!(requests.len(), 3);
+    for (request, length) in requests.iter().zip(["5", "4", "0"]) {
+      assert_eq!(content_lengths(request), [("content-length", length)], "{:?}", request.method);
+    }
+  }
+
+  #[test]
+  fn a_declared_content_length_is_kept_once_regardless_of_case() {
+    let host = MockHost::new().with_http_response(201, b"").with_http_response(201, b"");
+    let ctx = Context::new(&host, "/w".into(), "s".into());
+    let names = ["Content-Length", "content-length"];
+    for name in names {
+      ctx
+        .http()
+        .post("https://h/upload")
+        .header(name, "5")
+        .body_bytes(b"hello".to_vec())
+        .send()
+        .unwrap();
+    }
+    let requests = host.recorded_requests();
+    assert_eq!(requests.len(), names.len());
+    for (request, name) in requests.iter().zip(names) {
+      assert_eq!(content_lengths(request), [(name, "5")]);
+    }
+  }
+
+  #[test]
+  fn a_request_without_a_body_gets_no_content_length() {
+    let host = MockHost::new().with_http_response(200, b"");
+    let ctx = Context::new(&host, "/w".into(), "s".into());
+    ctx.http().get("https://h/data").send().unwrap();
+    assert!(content_lengths(&host.recorded_requests()[0]).is_empty());
   }
 
   #[test]

@@ -287,11 +287,9 @@ async fn an_answer_survives_an_unfinished_upload() {
   assert_eq!(map["body"], serde_json::json!("too large"));
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_declared_content_length_is_delivered() {
-  let size = 3 * 1024 * 1024;
+async fn upload_server(verb: &str, size: usize) -> MockServer {
   let server = MockServer::start().await;
-  Mock::given(method("POST"))
+  Mock::given(method(verb))
     .and(path("/upload"))
     .and(header("content-length", size.to_string()))
     .and(body_bytes(pattern(size)))
@@ -299,6 +297,47 @@ async fn a_declared_content_length_is_delivered() {
     .expect(1)
     .mount(&server)
     .await;
+  server
+}
+
+async fn assert_body_and_length(verb: &str) {
+  let size = 4097;
+  let server = upload_server(verb, size).await;
+  let config = serde_json::json!({ "url": format!("{}/upload", server.uri()), "size": size, "method": verb });
+  let mut plugin = instance(cfg(perms(vec!["127.0.0.1"], vec![]), vec![])).await;
+  let map = upload_output(post(&mut plugin, &config).await, &config);
+  assert_eq!(map["status"], serde_json::json!(201), "{verb}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_get_method_delivers_the_body_and_its_length() {
+  assert_body_and_length("GET").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_patch_method_delivers_the_body_and_its_length() {
+  assert_body_and_length("PATCH").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unsupported_method_is_refused_before_sending() {
+  let server = MockServer::start().await;
+  Mock::given(path("/upload"))
+    .respond_with(ResponseTemplate::new(201))
+    .expect(0)
+    .mount(&server)
+    .await;
+  let config = serde_json::json!({ "url": format!("{}/upload", server.uri()), "size": 4097, "method": "PUT" });
+  let mut plugin = instance(cfg(perms(vec!["127.0.0.1"], vec![]), vec![])).await;
+  let result = post(&mut plugin, &config).await;
+  assert!(!result.successful, "{result:?}");
+  assert_eq!(result.error_message.as_deref(), Some("unsupported method: PUT"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_declared_content_length_is_delivered() {
+  let size = 3 * 1024 * 1024;
+  let server = upload_server("POST", size).await;
   let config = serde_json::json!({ "url": format!("{}/upload", server.uri()), "size": size, "declaredLength": size });
   let mut plugin = instance(cfg(perms(vec!["127.0.0.1"], vec![]), vec![])).await;
   let result = post(&mut plugin, &config).await;
