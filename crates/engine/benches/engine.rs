@@ -155,6 +155,48 @@ fn plugin_http_get(c: &mut Criterion) {
   });
 }
 
+fn pdk_http_post(c: &mut Criterion) {
+  let rt = Runtime::new().expect("tokio runtime");
+  let (engine, _cache) = engine();
+  let server = rt.block_on(async {
+    let server = MockServer::builder().disable_request_recording().start().await;
+    Mock::given(method("POST"))
+      .and(|request: &wiremock::Request| request.body.len() == 4096)
+      .respond_with(ResponseTemplate::new(201))
+      .mount(&server)
+      .await;
+    server
+  });
+  let mut instance = rt
+    .block_on(Plugin::instantiate(
+      &engine,
+      PDK_SAMPLE,
+      instance_config(),
+      Arc::new(NullSink),
+    ))
+    .expect("instantiate");
+  rt.block_on(instance.init(&serde_json::json!({}))).expect("init");
+  let config = serde_json::json!({ "url": format!("{}/upload", server.uri()), "size": 4096 });
+  let context = ReleaseContext {
+    working_directory: "/work".to_string(),
+    step_name: "post".to_string(),
+  };
+  c.bench_function("pdk_http_post_4_kib", |b| {
+    b.iter_batched(
+      || context.clone(),
+      |ctx| {
+        let result = rt
+          .block_on(instance.execute("http-post", ctx, black_box(&config)))
+          .expect("execute");
+        assert!(result.successful, "{:?}", result.error_message);
+        assert!(result.output.iter().any(|(key, value)| key == "status" && value == 201));
+        result
+      },
+      BatchSize::SmallInput,
+    );
+  });
+}
+
 /// Loads the certificates of the machine it runs on, so compare its results only on one machine.
 fn load_machine_certificates(c: &mut Criterion) {
   c.bench_function("load_machine_certificates", |b| {
@@ -372,6 +414,7 @@ criterion_group!(
   load_plugin,
   execute_middleware,
   plugin_http_get,
+  pdk_http_post,
   load_machine_certificates,
   check_grants,
   exec_program_checks,

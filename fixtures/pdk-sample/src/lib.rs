@@ -131,7 +131,7 @@ struct HttpGetInput {
     path: String,
 }
 
-/// Output published by `http-get`: the response status and body.
+/// Output published by `http-get` and `http-post`: the response status and body.
 #[derive(Serialize, schemars::JsonSchema)]
 struct HttpGetOutput {
     status: u16,
@@ -153,6 +153,41 @@ impl Middleware for HttpGet {
                 let body = resp.text().unwrap_or_default();
                 MiddlewareResult::ok(HttpGetOutput { status, body })
             }
+            Err(e) => MiddlewareResult::failure(e),
+        }
+    }
+}
+
+#[derive(Deserialize, Default, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", default)]
+struct HttpPostInput {
+    url: String,
+    size: usize,
+    declared_length: Option<usize>,
+    timeout_ms: Option<u64>,
+}
+
+#[derive(Default)]
+struct HttpPost;
+impl Middleware for HttpPost {
+    const NAME: &'static str = "http-post";
+    const DESCRIPTION: &'static str = "POST a body and return status + body";
+    type Input = HttpPostInput;
+    type Output = HttpGetOutput;
+    fn execute(&self, ctx: &Context, input: Self::Input) -> MiddlewareResult<Self::Output> {
+        let body = (0..=250).cycle().take(input.size).collect::<Vec<u8>>();
+        let mut request = ctx.http().post(input.url).body_bytes(body);
+        if let Some(length) = input.declared_length {
+            request = request.header("content-length", length.to_string());
+        }
+        if let Some(ms) = input.timeout_ms {
+            request = request.timeout_ms(ms);
+        }
+        match request.send() {
+            Ok(resp) => MiddlewareResult::ok(HttpGetOutput {
+                status: resp.status(),
+                body: resp.text().unwrap_or_default(),
+            }),
             Err(e) => MiddlewareResult::failure(e),
         }
     }
@@ -182,5 +217,5 @@ impl Middleware for ReadEnv {
 moonlit_plugin! {
     name: "pdk-sample",
     icon: "icon.png",
-    middlewares: [Echo, Fail, RunEcho, SpawnEcho, HttpGet, ReadEnv],
+    middlewares: [Echo, Fail, RunEcho, SpawnEcho, HttpGet, HttpPost, ReadEnv],
 }
