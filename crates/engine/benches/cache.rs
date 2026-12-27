@@ -102,8 +102,9 @@ fn clean_cache(c: &mut Criterion) {
     let stats = black_box(&cache).clean().expect("clean");
     (dir, black_box(stats))
   };
-  let (_, stats) = clean(populated_cache());
+  let (dir, stats) = clean(populated_cache());
   assert_eq!((stats.plugins, stats.refs), (ENTRIES, ENTRIES));
+  assert!(std::fs::read_dir(dir.path()).expect("cache dir").next().is_none());
 
   c.bench_function("clean_cache", |b| {
     b.iter_batched(populated_cache, clean, BatchSize::PerIteration);
