@@ -107,7 +107,7 @@ async fn time_a_plugin_waits_does_not_count_toward_the_cpu_time_limit() {
   assert!(result.successful, "{:?}", result.error_message);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_call_that_waits_forever_ends_at_the_elapsed_limit() {
   let limits = CallLimits {
     elapsed: Some(Duration::from_millis(500)),

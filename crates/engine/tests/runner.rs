@@ -18,7 +18,7 @@ use moonlit_engine::plugin::host::HostEventSink;
 use pipeline::{fixture_url, manifest, opts};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
-use within::within_limit;
+use within::{within, within_limit};
 
 async fn load_and_run(yaml: &str, o: PipelineOptions) -> (Result<PipelineSummary, PipelineError>, Vec<PipelineEvent>) {
   let eng = Engine::new(EngineSettings::default()).unwrap();
@@ -364,22 +364,19 @@ async fn a_step_paused_by_an_unread_backlog_still_times_out() {
 }
 
 async fn wait_for_the_first_line(rx: &mut EventReceiver) {
-  within_limit(async {
-    loop {
-      let event = rx.recv().await.expect("the queue closed before the first log line");
-      if matches!(event, PipelineEvent::StepLog { message, .. } if message == "line 0") {
-        break;
-      }
+  loop {
+    let event = rx.recv().await.expect("the queue closed before the first log line");
+    if matches!(event, PipelineEvent::StepLog { message, .. } if message == "line 0") {
+      break;
     }
-  })
-  .await;
+  }
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_step_paused_by_an_unread_backlog_is_still_canceled() {
   let cancel = CancellationToken::new();
   let (run, mut rx) = start_logging(opts(), cancel.clone()).await;
-  wait_for_the_first_line(&mut rx).await;
+  within_limit(wait_for_the_first_line(&mut rx)).await;
   tokio::time::sleep(Duration::from_secs(1)).await;
   assert!(!run.is_finished());
   cancel.cancel();
@@ -393,11 +390,14 @@ async fn a_step_paused_by_an_unread_backlog_is_still_canceled() {
   assert!(kept > 0 && kept < LOGGED, "the backlog paused the plugin: {kept}");
 }
 
+/// Waiting for the first line during load includes compiling the plugin.
+const LOAD_FIRST_LINE_LIMIT: Duration = Duration::from_secs(120);
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_load_paused_by_an_unread_backlog_is_canceled() {
   let cancel = CancellationToken::new();
   let (load, mut rx) = start_logging_load(cancel.clone());
-  wait_for_the_first_line(&mut rx).await;
+  within(LOAD_FIRST_LINE_LIMIT, wait_for_the_first_line(&mut rx)).await;
   tokio::time::sleep(Duration::from_secs(1)).await;
   assert!(!load.is_finished());
   cancel.cancel();
