@@ -11,9 +11,17 @@ pub const UNKNOWN_WORLD: &str = "an unknown plugin contract";
 
 /// A component built for a plugin contract this engine does not support; `found` is `None` when it imports none.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("built for {}, this CLI supports {PLUGIN_WORLD}", .found.as_deref().unwrap_or(UNKNOWN_WORLD))]
+#[error("built for {}, this CLI supports {PLUGIN_WORLD}{}", .found.as_deref().unwrap_or(UNKNOWN_WORLD), upgrade_hint(.found.as_deref()))]
 pub struct WorldMismatch {
   pub found: Option<String>,
+}
+
+fn upgrade_hint(found: Option<&str>) -> &'static str {
+  if found.is_some_and(is_newer) {
+    " — upgrade the CLI"
+  } else {
+    ""
+  }
 }
 
 /// Why a component failed the plugin contract check.
@@ -40,6 +48,15 @@ pub fn check(bytes: &[u8]) -> Result<String, WorldError> {
 #[must_use]
 pub fn supports(world: &str) -> bool {
   in_range(world, PLUGIN_WORLD)
+}
+
+/// Whether `world` names a newer contract than [`PLUGIN_WORLD`].
+#[must_use]
+pub fn is_newer(world: &str) -> bool {
+  match (contract_version(world), contract_version(PLUGIN_WORLD)) {
+    (Some(plugin), Some(engine)) => plugin > engine,
+    _ => false,
+  }
 }
 
 /// The version in a contract name such as `moonlit:plugin@0.4.0`.
@@ -145,6 +162,25 @@ mod tests {
     let mut next = contract_version(PLUGIN_WORLD).unwrap();
     next.patch += 1;
     assert!(!supports(&format!("moonlit:plugin@{next}")));
+  }
+
+  #[test]
+  fn mismatch_suggests_upgrading_only_for_a_newer_contract() {
+    let current = contract_version(PLUGIN_WORLD).unwrap();
+    for version in [
+      Version::new(current.major, current.minor, current.patch + 1),
+      Version::new(current.major, current.minor + 1, 0),
+    ] {
+      let message = WorldMismatch {
+        found: Some(format!("moonlit:plugin@{version}")),
+      }
+      .to_string();
+      assert!(message.ends_with(" — upgrade the CLI"), "{message}");
+    }
+    for found in [Some("moonlit:plugin@0.3.0".to_string()), None] {
+      let message = WorldMismatch { found }.to_string();
+      assert!(!message.contains("upgrade the CLI"), "{message}");
+    }
   }
 
   #[test]

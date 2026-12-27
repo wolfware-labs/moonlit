@@ -124,6 +124,18 @@ fn inspect_rejects_a_component_without_the_plugin_contract() {
 }
 
 #[test]
+fn inspect_suggests_a_cli_upgrade_for_a_newer_contract() {
+  let dir = tempfile::tempdir().unwrap();
+  let path = write(dir.path(), "newer.wasm", &fixtures::plugin_with_newer_contract());
+  moonlit()
+    .args(["plugin", "inspect"])
+    .arg(&path)
+    .assert()
+    .code(2)
+    .stderr(contains("upgrade the CLI"));
+}
+
+#[test]
 fn inspect_pretty_prints_the_description() {
   moonlit()
     .args(["plugin", "inspect", "--output", "pretty"])

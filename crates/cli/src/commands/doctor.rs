@@ -32,6 +32,7 @@ enum Outcome {
 }
 
 enum Unfixed {
+  MismatchOnly,
   Problem(String),
   RegistryDown(String),
 }
@@ -149,6 +150,7 @@ async fn check(name: &str, url: &str, granted: &Permissions, major: bool) -> Out
           text,
           fix: Some(Box::new(fix)),
         },
+        Err(Unfixed::MismatchOnly) => Outcome::Problem { text, fix: None },
         Err(Unfixed::Problem(why)) => Outcome::Problem {
           text: format!("{text}; {why}"),
           fix: None,
@@ -181,18 +183,19 @@ async fn moved(name: &str, url: &str, found: Option<String>, granted: &Permissio
     plugin_world: found,
     engine_world: PLUGIN_WORLD.to_string(),
   };
-  let suggestion = compat::suggestions(&[incompatible], false)
+  let registry_down = || Unfixed::RegistryDown("cannot reach the registry".to_string());
+  let (plugin, suggestion) = compat::suggestions(&[incompatible], false)
     .await
     .pop()
-    .map_or(Suggestion::RegistryUnavailable, |(_, s)| s);
+    .ok_or_else(registry_down)?;
   let (version, status) = match &suggestion {
     Suggestion::Version {
       version,
       major: crosses,
       status,
     } if major || !crosses => (version.clone(), *status),
-    Suggestion::RegistryUnavailable => return Err(Unfixed::RegistryDown("cannot reach the registry".to_string())),
-    other => return Err(Unfixed::Problem(compat::hint(other, PLUGIN_WORLD).unwrap_or_default())),
+    Suggestion::RegistryUnavailable => return Err(registry_down()),
+    other => return Err(compat::hint(other, &plugin).map_or(Unfixed::MismatchOnly, Unfixed::Problem)),
   };
   let reference = registry_ref(url).ok_or_else(|| Unfixed::Problem("does not come from a registry".to_string()))?;
   let target = reference.with_tag(&version);

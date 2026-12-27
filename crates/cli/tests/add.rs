@@ -202,6 +202,32 @@ async fn pinned_version_for_another_world_fails() {
   assert_eq!(project.release(), RELEASE);
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn pinned_version_on_a_newer_contract_suggests_a_cli_upgrade() {
+  let server = MockServer::start().await;
+  mount(
+    &server,
+    &["query packageVersion(", "\"version\":\"2.0.0\""],
+    json!({ "packageVersion": {
+      "version": "2.0.0",
+      "worldVersion": "moonlit:plugin@0.4.1",
+      "status": "VERIFIED",
+      "middlewares": []
+    } }),
+  )
+  .await;
+  let project = Project::new(RELEASE);
+
+  project
+    .add(&["acme/test-plugin@2.0.0", "--yes", "--registry", &server.uri()])
+    .code(3)
+    .stderr(contains(format!(
+      "acme/test-plugin@2.0.0: built for moonlit:plugin@0.4.1, this CLI supports {WORLD} — upgrade the CLI"
+    )));
+
+  assert_eq!(project.release(), RELEASE);
+}
+
 #[test]
 fn no_tty_without_yes_refuses() {
   let project = Project::new(RELEASE);

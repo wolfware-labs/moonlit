@@ -99,6 +99,7 @@ fn render_contract(c: &mut Criterion) {
     let text = render_one();
     assert!(text.contains(world.unwrap_or(UNKNOWN_WORLD)), "{text}");
     assert_eq!(text.contains("upgrade the CLI"), upgrade, "{text}");
+    assert_eq!(text.contains("rebuild"), !upgrade, "{text}");
 
     c.bench_function(name, |b| b.iter(render_one));
   }
