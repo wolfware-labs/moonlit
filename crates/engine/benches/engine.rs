@@ -12,6 +12,8 @@ use moonlit_engine::pipeline::manifest::PipelineManifest;
 use moonlit_engine::pipeline::{EventReceiver, Pipeline, PipelineEvent, PipelineOptions, event_channel};
 use moonlit_engine::plugin::host::{HostEventSink, NullSink, ReleaseContext, drive_relative, load_machine_trust};
 use moonlit_engine::plugin::permissions::{DeclaredPermission, PermissionKind, uncovered_required};
+use moonlit_engine::plugin::publish::{PLUGIN_WORLD, PluginArtifact, PluginArtifactMetadata};
+use moonlit_engine::plugin::world::{check, supports};
 use moonlit_engine::plugin::{Plugin, PluginInstanceConfig};
 use tokio::runtime::Runtime;
 use tokio::task::JoinHandle;
@@ -187,6 +189,35 @@ fn check_grants(c: &mut Criterion) {
   };
   c.bench_function("check_grants", |b| {
     b.iter(|| uncovered_required(black_box(&declared), black_box(&granted)).len());
+  });
+}
+
+/// The contract check of a load, then the same rule on the contract names a registry reports.
+fn check_plugin_contract(c: &mut Criterion) {
+  let checked = || check(black_box(FIXTURE));
+  assert!(checked().is_ok_and(|world| supports(&world)));
+  c.bench_function("check_plugin_contract", |b| b.iter(checked));
+
+  let reported = [PLUGIN_WORLD, "moonlit:plugin@0.3.0", "moonlit:plugin@99.0.0", "unknown"];
+  let supported = || reported.into_iter().filter(|world| supports(black_box(world))).count();
+  assert_eq!(supported(), 1);
+  c.bench_function("supports_plugin_contract", |b| b.iter(supported));
+}
+
+fn assemble_plugin_artifact(c: &mut Criterion) {
+  let meta = PluginArtifactMetadata {
+    world: PLUGIN_WORLD.to_string(),
+    plugin_name: "test-plugin".to_string(),
+    version: "0.1.0".to_string(),
+    description: "benchmark".to_string(),
+    source: Some("https://example.com/test-plugin".to_string()),
+    licenses: Some("MIT".to_string()),
+    middlewares: vec!["log-and-output".to_string(), "run-process".to_string()],
+    sdk_version: Some("0.3.0".to_string()),
+    permissions: vec![declaration(PermissionKind::Network, &["api.example.com"], false)],
+  };
+  c.bench_function("assemble_plugin_artifact", |b| {
+    b.iter(|| PluginArtifact::assemble(black_box(FIXTURE), black_box(&meta)));
   });
 }
 
@@ -374,6 +405,8 @@ criterion_group!(
   plugin_http_get,
   load_machine_certificates,
   check_grants,
+  check_plugin_contract,
+  assemble_plugin_artifact,
   exec_program_checks,
   deliver_log_lines,
   load_pipeline,
