@@ -202,7 +202,7 @@ fn reject_incompatible(resolved: &[ResolvedPlugin]) -> Result<(), PipelineError>
   let mut incompatible = Vec::new();
   for plugin in resolved {
     match world::check(&plugin.bytes) {
-      Ok(()) => {}
+      Ok(_) => {}
       Err(WorldError::Mismatch(mismatch)) => incompatible.push(IncompatiblePlugin {
         name: plugin.request.name.clone(),
         url: plugin.request.url.clone(),
