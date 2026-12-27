@@ -1,14 +1,21 @@
+use std::fmt::Write;
 use std::hint::black_box;
 use std::sync::Arc;
+use std::time::Duration;
 
 use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
 use moonlit_engine::engine::Engine;
 use moonlit_engine::engine::config::EngineSettings;
+use moonlit_engine::logging::LogLevel;
 use moonlit_engine::pipeline::config::{FilesystemAccess, Permissions, parse_config};
+use moonlit_engine::pipeline::manifest::PipelineManifest;
+use moonlit_engine::pipeline::{EventReceiver, Pipeline, PipelineEvent, PipelineOptions, event_channel};
 use moonlit_engine::plugin::host::{HostEventSink, NullSink, ReleaseContext, drive_relative, load_machine_trust};
 use moonlit_engine::plugin::permissions::{DeclaredPermission, PermissionKind, uncovered_required};
 use moonlit_engine::plugin::{Plugin, PluginInstanceConfig};
 use tokio::runtime::Runtime;
+use tokio::task::JoinHandle;
+use tokio_util::sync::CancellationToken;
 use wiremock::matchers::method;
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -84,6 +91,7 @@ fn execute_middleware(c: &mut Criterion) {
       "log-and-output",
       serde_json::json!({ "name": "acme-service", "version": "1.4.0" }),
     ),
+    ("run_program", FIXTURE, "run-process", serde_json::json!({})),
     (
       "execute_pdk_sample",
       PDK_SAMPLE,
@@ -197,6 +205,167 @@ fn exec_program_checks(c: &mut Criterion) {
   c.bench_function("exec_program_checks", |b| b.iter(drive_relative_hits));
 }
 
+/// Reads every event on a thread of its own, as the CLI does, and returns how many there were.
+fn count_events(rt: &Runtime, mut events: EventReceiver) -> JoinHandle<usize> {
+  rt.spawn_blocking(move || {
+    let mut read = 0;
+    while events.blocking_recv().is_some() {
+      read += 1;
+    }
+    read
+  })
+}
+
+/// Sends more than a full backlog of log lines through a plugin's sink while a second thread reads them.
+fn deliver_log_lines(c: &mut Criterion) {
+  const LINES: usize = 2000;
+  let rt = Runtime::new().expect("tokio runtime");
+  let line = "x".repeat(100);
+  c.bench_function("deliver_log_lines", |b| {
+    b.iter(|| {
+      let (sender, receiver) = event_channel();
+      let reader = count_events(&rt, receiver);
+      rt.block_on(async {
+        let sink: Arc<dyn HostEventSink> = Arc::new(sender);
+        for _ in 0..LINES {
+          sink.log("compile", LogLevel::Info, black_box(&line));
+          sink.ready().await;
+        }
+        drop(sink);
+        assert_eq!(reader.await.expect("reader"), LINES);
+      });
+    });
+  });
+}
+
+fn pipeline_manifest(steps: usize) -> PipelineManifest {
+  let fixture = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/test_plugin.wasm");
+  let mut content = format!(
+    "plugins:\n  - name: tp\n    url: file://{fixture}\n    permissions:\n      network: [api.example.com]\nstages:\n  build:\n"
+  );
+  for n in 0..steps {
+    writeln!(content, "    - name: s{n}\n      run: tp.log-and-output").expect("writing to a String");
+  }
+  PipelineManifest {
+    working_dir: std::env::temp_dir(),
+    file_name: "release.yml".to_string(),
+    content,
+  }
+}
+
+fn pipeline_options() -> PipelineOptions {
+  PipelineOptions {
+    stages_filter: vec![],
+    cli_args: vec![],
+    step_timeout: None,
+    offline: true,
+  }
+}
+
+fn load_pipeline(c: &mut Criterion) {
+  let rt = Runtime::new().expect("tokio runtime");
+  let (engine, _cache) = engine();
+  let manifest = pipeline_manifest(1);
+  c.bench_function("load_pipeline", |b| {
+    b.iter_batched(
+      event_channel,
+      |(sender, receiver)| {
+        let reader = count_events(&rt, receiver);
+        let pipeline = rt
+          .block_on(Pipeline::load(
+            &engine,
+            &manifest,
+            pipeline_options(),
+            &sender,
+            &CancellationToken::new(),
+          ))
+          .unwrap_or_else(|e| panic!("load: {e}"));
+        drop(pipeline);
+        drop(sender);
+        rt.block_on(reader).expect("reader")
+      },
+      BatchSize::PerIteration,
+    );
+  });
+}
+
+fn cancel_load(c: &mut Criterion) {
+  const LOGGED: usize = 5000;
+  let rt = Runtime::new().expect("tokio runtime");
+  let (engine, _cache) = engine();
+  let fixture = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/test_plugin_logs.wasm");
+  let filler = "x".repeat(1024 * 1024);
+  c.bench_function("cancel_load", |b| {
+    b.iter_batched(
+      || {
+        let manifest = PipelineManifest {
+          working_dir: std::env::temp_dir(),
+          file_name: "release.yml".to_string(),
+          content: format!(
+            "plugins:\n  - name: tp\n    url: file://{fixture}\n    permissions:\n      network: [api.example.com]\n    config:\n      logLines: '{LOGGED}'\nstages:\n  build:\n    - name: s1\n      run: tp.log-lines\n"
+          ),
+        };
+        let (sender, mut receiver) = event_channel();
+        let sink = sender.clone();
+        let cancel = CancellationToken::new();
+        let token = cancel.clone();
+        let engine = engine.clone();
+        let load = rt.spawn(async move { Pipeline::load(&engine, &manifest, pipeline_options(), &sender, &token).await });
+        rt.block_on(async {
+          tokio::time::timeout(Duration::from_secs(30), async {
+            loop {
+              let event = receiver.recv().await.expect("event");
+              if matches!(event, PipelineEvent::StepLog { .. }) {
+                break;
+              }
+            }
+          })
+          .await
+          .expect("the plugin logs while loading");
+        });
+        sink.log("filler", LogLevel::Info, &filler);
+        (cancel, load, receiver)
+      },
+      |(cancel, load, receiver)| {
+        cancel.cancel();
+        assert!(rt.block_on(load).expect("load task").is_err());
+        receiver
+      },
+      BatchSize::PerIteration,
+    );
+  });
+}
+
+fn run_pipeline(c: &mut Criterion) {
+  const STEPS: usize = 50;
+  let rt = Runtime::new().expect("tokio runtime");
+  let (engine, _cache) = engine();
+  let manifest = pipeline_manifest(STEPS);
+  c.bench_function("run_pipeline", |b| {
+    b.iter_batched(
+      || {
+        let (sender, receiver) = event_channel();
+        let reader = count_events(&rt, receiver);
+        let pipeline = rt
+          .block_on(Pipeline::load(
+            &engine,
+            &manifest,
+            pipeline_options(),
+            &sender,
+            &CancellationToken::new(),
+          ))
+          .unwrap_or_else(|e| panic!("load: {e}"));
+        (pipeline, sender, reader)
+      },
+      |(pipeline, sender, reader)| {
+        rt.block_on(pipeline.run(sender, CancellationToken::new())).expect("run");
+        assert!(rt.block_on(reader).expect("reader") >= STEPS * 4);
+      },
+      BatchSize::PerIteration,
+    );
+  });
+}
+
 criterion_group!(
   benches,
   parse_release_config,
@@ -205,6 +374,10 @@ criterion_group!(
   plugin_http_get,
   load_machine_certificates,
   check_grants,
-  exec_program_checks
+  exec_program_checks,
+  deliver_log_lines,
+  load_pipeline,
+  cancel_load,
+  run_pipeline
 );
 criterion_main!(benches);

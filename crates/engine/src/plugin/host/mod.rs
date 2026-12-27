@@ -10,6 +10,7 @@ use crate::plugin::wit;
 pub use auth::{build_globset, build_wasi_ctx};
 pub use child_process::{ChildProcess, ChildSandbox, drive_relative};
 pub use net::{AllowlistHooks, load_machine_trust};
+use std::pin::Pin;
 use wasmtime::component::{HasSelf, Linker};
 
 pub(crate) fn link(linker: &mut Linker<HostState>) -> wasmtime::Result<()> {
@@ -23,6 +24,12 @@ pub(crate) fn link(linker: &mut Linker<HostState>) -> wasmtime::Result<()> {
 pub trait HostEventSink: Send + Sync {
   fn log(&self, step: &str, level: LogLevel, message: &str);
   fn progress(&self, step: &str, message: &str);
+
+  /// Waits until the sink wants more. The host calls it after each line or progress message a plugin sends, so a slow
+  /// reader slows the plugin. `log` and `progress` keep what they are given without waiting for this.
+  fn ready(&self) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
+    Box::pin(std::future::ready(()))
+  }
 }
 
 /// A sink that drops every log line and progress message.

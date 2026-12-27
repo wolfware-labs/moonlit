@@ -1,12 +1,20 @@
+#[path = "support/within.rs"]
+mod within;
+
 use std::path::Path;
 use std::time::Duration;
 
 use moonlit_engine::engine::Engine;
 use moonlit_engine::engine::config::EngineSettings;
+use moonlit_engine::logging::LogLevel;
 use moonlit_engine::pipeline::manifest::PipelineManifest;
-use moonlit_engine::pipeline::{Pipeline, PipelineError, PipelineEvent, PipelineOptions, PipelineSummary};
-use tokio::sync::mpsc::{Receiver, channel};
+use moonlit_engine::pipeline::{
+  EventReceiver, EventSender, Pipeline, PipelineError, PipelineEvent, PipelineOptions, PipelineSummary, event_channel,
+};
+use moonlit_engine::plugin::host::HostEventSink;
+use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
+use within::within_limit;
 
 fn fixture_url() -> String {
   let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/test_plugin.wasm");
@@ -30,7 +38,7 @@ fn opts() -> PipelineOptions {
   }
 }
 
-fn drain(rx: &mut Receiver<PipelineEvent>) -> Vec<PipelineEvent> {
+fn drain(rx: &mut EventReceiver) -> Vec<PipelineEvent> {
   let mut out = Vec::new();
   while let Ok(ev) = rx.try_recv() {
     out.push(ev);
@@ -40,9 +48,11 @@ fn drain(rx: &mut Receiver<PipelineEvent>) -> Vec<PipelineEvent> {
 
 async fn load_and_run(yaml: &str, o: PipelineOptions) -> (Result<PipelineSummary, PipelineError>, Vec<PipelineEvent>) {
   let eng = Engine::new(EngineSettings::default()).unwrap();
-  let (tx, mut rx) = channel(1024);
-  let pipeline = Pipeline::load(&eng, &manifest(yaml), o, &tx).await.expect("load ok");
-  let result = pipeline.run(tx, CancellationToken::new()).await;
+  let (tx, mut rx) = event_channel();
+  let pipeline = Pipeline::load(&eng, &manifest(yaml), o, &tx, &CancellationToken::new())
+    .await
+    .expect("load ok");
+  let result = within_limit(pipeline.run(tx, CancellationToken::new())).await;
   let events = drain(&mut rx);
   (result, events)
 }
@@ -258,23 +268,25 @@ async fn step_timeout_is_a_fatal_abort_even_with_continue_on_error() {
   };
   assert_eq!(err.exit_code(), 4);
   match err {
-    PipelineError::Execution(msg) => assert!(msg.contains("timed out"), "got {msg}"),
-    other => panic!("expected Execution, got {other:?}"),
+    PipelineError::StepTimedOut(msg) => assert!(msg.contains("timed out"), "got {msg}"),
+    other => panic!("expected StepTimedOut, got {other:?}"),
   }
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn cancel_before_a_step_stops_with_the_boundary_message() {
   let eng = Engine::new(EngineSettings::default()).unwrap();
-  let (tx, _rx) = channel(1024);
+  let (tx, _rx) = event_channel();
   let yaml = format!(
     "name: d\nplugins:\n  - name: tp\n    url: {url}\n    permissions:\n      network: [api.example.com]\nstages:\n  build:\n    - name: s1\n      run: tp.log-and-output\n",
     url = fixture_url()
   );
-  let pipeline = Pipeline::load(&eng, &manifest(&yaml), opts(), &tx).await.expect("load ok");
+  let pipeline = Pipeline::load(&eng, &manifest(&yaml), opts(), &tx, &CancellationToken::new())
+    .await
+    .expect("load ok");
   let cancel = CancellationToken::new();
   cancel.cancel(); // already cancelled before the first boundary check
-  let Err(err) = pipeline.run(tx, cancel).await else {
+  let Err(err) = within_limit(pipeline.run(tx, cancel)).await else {
     panic!("must stop");
   };
   match err {
@@ -286,12 +298,14 @@ async fn cancel_before_a_step_stops_with_the_boundary_message() {
 #[tokio::test(flavor = "multi_thread")]
 async fn cancel_during_execute_stops_with_the_user_message() {
   let eng = Engine::new(EngineSettings::default()).unwrap();
-  let (tx, mut rx) = channel(1024);
+  let (tx, mut rx) = event_channel();
   let yaml = format!(
     "name: d\nplugins:\n  - name: tp\n    url: {url}\n    permissions:\n      network: [api.example.com]\nstages:\n  build:\n    - name: slow\n      run: tp.sleep\n      config:\n        ms: \"600000\"\n",
     url = fixture_url()
   );
-  let pipeline = Pipeline::load(&eng, &manifest(&yaml), opts(), &tx).await.expect("load ok");
+  let pipeline = Pipeline::load(&eng, &manifest(&yaml), opts(), &tx, &CancellationToken::new())
+    .await
+    .expect("load ok");
   let cancel = CancellationToken::new();
   let canceller = cancel.clone();
   tokio::spawn(async move {
@@ -303,7 +317,7 @@ async fn cancel_during_execute_stops_with_the_user_message() {
     tokio::time::sleep(Duration::from_millis(150)).await;
     canceller.cancel();
   });
-  let Err(err) = pipeline.run(tx, cancel).await else {
+  let Err(err) = within_limit(pipeline.run(tx, cancel)).await else {
     panic!("must be cancelled");
   };
   match err {
@@ -312,4 +326,183 @@ async fn cancel_during_execute_stops_with_the_user_message() {
     }
     other => panic!("expected Execution, got {other:?}"),
   }
+}
+
+const LOGGED: usize = 5000;
+
+fn log_lines_yaml() -> String {
+  let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/test_plugin_logs.wasm");
+  format!(
+    "plugins:\n  - name: tp\n    url: file://{}\n    permissions:\n      network: [api.example.com]\nstages:\n  build:\n    - name: s1\n      run: tp.log-lines\n      continueOnError: \"true\"\n      config:\n        logLines: '{LOGGED}'\n    - name: s2\n      run: tp.log-lines\n",
+    fixture.display()
+  )
+}
+
+/// Starts the logging pipeline and lets the caller decide when to read events.
+async fn start_logging(
+  o: PipelineOptions,
+  cancel: CancellationToken,
+) -> (JoinHandle<Result<PipelineSummary, PipelineError>>, EventReceiver) {
+  let eng = Engine::new(EngineSettings::default()).unwrap();
+  let (tx, rx) = event_channel();
+  let pipeline = Pipeline::load(&eng, &manifest(&log_lines_yaml()), o, &tx, &CancellationToken::new())
+    .await
+    .expect("load ok");
+  (tokio::spawn(pipeline.run(tx, cancel)), rx)
+}
+
+fn start_logging_load(cancel: CancellationToken) -> (JoinHandle<Result<Pipeline, PipelineError>>, EventReceiver) {
+  let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/test_plugin_logs.wasm");
+  let yaml = format!(
+    "plugins:\n  - name: tp\n    url: file://{}\n    permissions:\n      network: [api.example.com]\n    config:\n      logLines: '{LOGGED}'\nstages:\n  build:\n    - name: s1\n      run: tp.log-lines\n",
+    fixture.display()
+  );
+  let eng = Engine::new(EngineSettings::default()).unwrap();
+  let (tx, rx) = event_channel();
+  let load = tokio::spawn(async move { Pipeline::load(&eng, &manifest(&yaml), opts(), &tx, &cancel).await });
+  (load, rx)
+}
+
+async fn failure_of<T>(run: JoinHandle<Result<T, PipelineError>>) -> PipelineError {
+  let result = within_limit(run).await.expect("no panic");
+  let Err(err) = result else {
+    panic!("must stop");
+  };
+  err
+}
+
+fn logged(events: &[PipelineEvent]) -> usize {
+  events
+    .iter()
+    .filter(|event| matches!(event, PipelineEvent::StepLog { message, .. } if message.starts_with("line ")))
+    .count()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_step_paused_by_an_unread_backlog_still_times_out() {
+  let mut o = opts();
+  o.step_timeout = Some(Duration::from_secs(1));
+  let (run, mut rx) = start_logging(o, CancellationToken::new()).await;
+  let err = failure_of(run).await;
+  let events = drain(&mut rx);
+  assert_eq!(err.to_string(), "pipeline execution failed: Step 's1' timed out after 1s");
+  let kept = logged(&events);
+  assert!(kept > 0 && kept < LOGGED, "the backlog paused the plugin: {kept}");
+  assert!(matches!(events.last(), Some(PipelineEvent::PipelineFinished { .. })));
+}
+
+async fn wait_for_the_first_line(rx: &mut EventReceiver) {
+  within_limit(async {
+    loop {
+      let event = rx.recv().await.expect("the queue closed before the first log line");
+      if matches!(event, PipelineEvent::StepLog { message, .. } if message == "line 0") {
+        break;
+      }
+    }
+  })
+  .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_step_paused_by_an_unread_backlog_is_still_canceled() {
+  let cancel = CancellationToken::new();
+  let (run, mut rx) = start_logging(opts(), cancel.clone()).await;
+  wait_for_the_first_line(&mut rx).await;
+  tokio::time::sleep(Duration::from_secs(1)).await;
+  assert!(!run.is_finished());
+  cancel.cancel();
+  let err = failure_of(run).await;
+  let events = drain(&mut rx);
+  assert_eq!(
+    err.to_string(),
+    "pipeline execution failed: Pipeline execution was cancelled by the user."
+  );
+  let kept = logged(&events);
+  assert!(kept > 0 && kept < LOGGED, "the backlog paused the plugin: {kept}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_load_paused_by_an_unread_backlog_is_canceled() {
+  let cancel = CancellationToken::new();
+  let (load, mut rx) = start_logging_load(cancel.clone());
+  wait_for_the_first_line(&mut rx).await;
+  tokio::time::sleep(Duration::from_secs(1)).await;
+  assert!(!load.is_finished());
+  cancel.cancel();
+  let err = failure_of(load).await;
+  assert_eq!(
+    err.to_string(),
+    "pipeline execution failed: Pipeline execution was cancelled by the user."
+  );
+  assert_eq!(err.exit_code(), 4);
+  let events = drain(&mut rx);
+  let kept = logged(&events);
+  assert!(kept > 0 && kept < LOGGED, "the backlog paused the plugin: {kept}");
+  assert!(!events.iter().any(|e| matches!(e, PipelineEvent::PipelineFinished { .. })));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_load_whose_token_is_already_canceled_starts_no_plugin() {
+  let cancel = CancellationToken::new();
+  cancel.cancel();
+  let (load, mut rx) = start_logging_load(cancel);
+  let err = failure_of(load).await;
+  assert_eq!(
+    err.to_string(),
+    "pipeline execution failed: Pipeline execution was cancelled by the user."
+  );
+  assert_eq!(err.exit_code(), 4);
+  assert!(drain(&mut rx).is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_whose_receiver_is_gone_finishes() {
+  let eng = Engine::new(EngineSettings::default()).unwrap();
+  let (tx, rx) = event_channel();
+  drop(rx);
+  let pipeline = Pipeline::load(&eng, &manifest(&log_lines_yaml()), opts(), &tx, &CancellationToken::new())
+    .await
+    .expect("load ok");
+  let summary = within_limit(pipeline.run(tx, CancellationToken::new()))
+    .await
+    .expect("run ok");
+  assert!(summary.successful);
+}
+
+/// A loaded pipeline whose reader already has more to read than the backlog holds.
+async fn pipeline_with_a_full_backlog(o: PipelineOptions) -> (Pipeline, EventSender, EventReceiver) {
+  let eng = Engine::new(EngineSettings::default()).unwrap();
+  let (tx, rx) = event_channel();
+  let pipeline = Pipeline::load(&eng, &manifest(&log_lines_yaml()), o, &tx, &CancellationToken::new())
+    .await
+    .expect("load ok");
+  tx.log("filler", LogLevel::Info, &"x".repeat(1024 * 1024));
+  (pipeline, tx, rx)
+}
+
+#[tokio::test]
+async fn a_step_waits_for_the_reader_before_it_starts_and_can_be_canceled() {
+  let (pipeline, tx, mut rx) = pipeline_with_a_full_backlog(opts()).await;
+  let cancel = CancellationToken::new();
+  let (result, ()) = tokio::join!(biased; within_limit(pipeline.run(tx, cancel.clone())), async { cancel.cancel() });
+  let Err(err) = result else {
+    panic!("must stop");
+  };
+  assert_eq!(
+    err.to_string(),
+    "pipeline execution failed: Pipeline execution was cancelled by the user."
+  );
+  assert_eq!(logged(&drain(&mut rx)), 0, "the plugin never ran");
+}
+
+#[tokio::test]
+async fn a_step_that_waits_for_the_reader_times_out() {
+  let mut o = opts();
+  o.step_timeout = Some(Duration::from_millis(200));
+  let (pipeline, tx, mut rx) = pipeline_with_a_full_backlog(o).await;
+  let Err(err) = within_limit(pipeline.run(tx, CancellationToken::new())).await else {
+    panic!("must stop");
+  };
+  assert_eq!(err.to_string(), "pipeline execution failed: Step 's1' timed out after 200ms");
+  assert_eq!(logged(&drain(&mut rx)), 0, "the plugin never ran");
 }

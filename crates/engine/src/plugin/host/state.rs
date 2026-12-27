@@ -238,6 +238,7 @@ impl WasiHttpView for HostState {
 impl MoonlitHost for HostState {
   async fn log(&mut self, level: LogLevel, message: String) -> wasmtime::Result<()> {
     self.events.log(&self.current_step, level.into(), &message);
+    self.events.ready().await;
     Ok(())
   }
 
@@ -254,6 +255,7 @@ impl MoonlitHost for HostState {
 
   async fn report_progress(&mut self, message: String) -> wasmtime::Result<()> {
     self.events.progress(&self.current_step, &message);
+    self.events.ready().await;
     Ok(())
   }
 }
@@ -375,6 +377,7 @@ mod tests {
   use super::*;
   use crate::pipeline::config::{FilesystemAccess, Permissions};
   use crate::plugin::host::build_globset;
+  use std::pin::Pin;
   use std::sync::Mutex;
   use wasmtime_wasi::WasiCtxBuilder;
 
@@ -390,11 +393,11 @@ mod tests {
     fn progress(&self, _step: &str, _message: &str) {}
   }
 
-  fn state(exec: &[&str], sink: &Arc<RecordingSink>) -> HostState {
+  fn state<S: HostEventSink + 'static>(exec: &[&str], sink: &Arc<S>) -> HostState {
     state_with_env(exec, &[], sink)
   }
 
-  fn state_with_env(exec: &[&str], env: &[&str], sink: &Arc<RecordingSink>) -> HostState {
+  fn state_with_env<S: HostEventSink + 'static>(exec: &[&str], env: &[&str], sink: &Arc<S>) -> HostState {
     let permissions = Permissions {
       network: vec![],
       exec: exec.iter().map(ToString::to_string).collect(),
@@ -441,6 +444,43 @@ mod tests {
 
     assert!(matches!(&result, Err(msg) if msg == "program 'sh' not permitted"));
     assert!(warnings(&sink).iter().any(|msg| msg.contains("permissions.exec")));
+  }
+
+  /// Keeps what it is given and has room again once `room` is notified.
+  #[derive(Default)]
+  struct FullSink {
+    kept: Mutex<Vec<String>>,
+    room: tokio::sync::Notify,
+  }
+
+  impl HostEventSink for FullSink {
+    fn log(&self, _step: &str, _level: crate::logging::LogLevel, message: &str) {
+      self.kept.lock().unwrap().push(message.to_string());
+    }
+    fn progress(&self, _step: &str, message: &str) {
+      self.kept.lock().unwrap().push(message.to_string());
+    }
+    fn ready(&self) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
+      Box::pin(self.room.notified())
+    }
+  }
+
+  #[tokio::test]
+  async fn a_plugin_that_logs_waits_for_room_after_its_line_is_kept() {
+    let pause = std::time::Duration::from_millis(50);
+    let sink = Arc::new(FullSink::default());
+    let mut host = state(&[], &sink);
+
+    let logged = tokio::time::timeout(pause, MoonlitHost::log(&mut host, LogLevel::Info, "line".to_string())).await;
+    assert!(logged.is_err());
+    let reported = tokio::time::timeout(pause, MoonlitHost::report_progress(&mut host, "half".to_string())).await;
+    assert!(reported.is_err());
+    assert_eq!(*sink.kept.lock().unwrap(), ["line", "half"]);
+
+    sink.room.notify_one();
+    MoonlitHost::log(&mut host, LogLevel::Info, "next".to_string()).await.unwrap();
+    sink.room.notify_one();
+    MoonlitHost::report_progress(&mut host, "done".to_string()).await.unwrap();
   }
 
   /// What `run` returned, without the output lines.

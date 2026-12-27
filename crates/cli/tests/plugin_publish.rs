@@ -1,3 +1,5 @@
+#[path = "support/fixtures.rs"]
+mod fixtures;
 #[path = "support/isolated.rs"]
 mod isolated;
 
@@ -36,9 +38,9 @@ fn core_module_is_rejected() {
 #[test]
 fn component_for_another_contract_is_rejected_before_pushing() {
   // Nothing listens on port 1: a push that was attempted would exit 3.
-  let fixture = concat!(env!("CARGO_MANIFEST_DIR"), "/../engine/tests/fixtures/test_plugin_v0_3.wasm");
   isolated::moonlit()
-    .args(["plugin", "publish", "oci://127.0.0.1:1/acme/old:1.0.0", "--file", fixture])
+    .args(["plugin", "publish", "oci://127.0.0.1:1/acme/old:1.0.0", "--file"])
+    .arg(fixtures::fixture("test_plugin_v0_3.wasm"))
     .assert()
     .code(2)
     .stderr(contains(

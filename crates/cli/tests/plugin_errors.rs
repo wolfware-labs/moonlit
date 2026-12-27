@@ -1,6 +1,9 @@
+#[path = "support/fixtures.rs"]
+mod fixtures;
 #[path = "support/isolated.rs"]
 mod isolated;
 
+use fixtures::{fixture, fixture_bytes};
 use isolated::moonlit;
 use predicates::str::contains;
 use std::path::{Path, PathBuf};
@@ -8,12 +11,8 @@ use std::path::{Path, PathBuf};
 const EMPTY_COMPONENT: &[u8] = &[0x00, 0x61, 0x73, 0x6d, 0x0d, 0x00, 0x01, 0x00];
 const GARBAGE: &[u8] = b"definitely not wasm";
 
-fn fixture() -> PathBuf {
-  Path::new(env!("CARGO_MANIFEST_DIR")).join("../engine/tests/fixtures/pdk_sample.wasm")
-}
-
 fn truncated_component(dir: &Path) -> PathBuf {
-  let bytes = std::fs::read(fixture()).unwrap();
+  let bytes = fixture_bytes("pdk_sample.wasm");
   write(dir, "truncated.wasm", &bytes[..bytes.len() / 2])
 }
 
@@ -128,7 +127,7 @@ fn inspect_rejects_a_component_without_the_plugin_contract() {
 fn inspect_pretty_prints_the_description() {
   moonlit()
     .args(["plugin", "inspect", "--output", "pretty"])
-    .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../engine/tests/fixtures/test_plugin.wasm"))
+    .arg(fixture("test_plugin.wasm"))
     .assert()
     .success()
     .stdout(contains("Moonlit host test fixture"));
@@ -138,7 +137,7 @@ fn inspect_pretty_prints_the_description() {
 fn inspect_pretty_prints_a_table() {
   moonlit()
     .args(["plugin", "inspect", "--output", "pretty"])
-    .arg(fixture())
+    .arg(fixture("pdk_sample.wasm"))
     .assert()
     .success()
     .stdout(contains("pdk-sample v"))
@@ -244,7 +243,7 @@ fn publish_reports_a_registry_that_cannot_be_reached() {
   moonlit()
     .env("MOONLIT_HOME", dir.path())
     .args(["plugin", "publish", "oci://127.0.0.1:1/w/x:1", "--file"])
-    .arg(fixture())
+    .arg(fixture("pdk_sample.wasm"))
     .arg("--manifest-path")
     .arg(&root)
     .assert()

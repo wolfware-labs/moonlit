@@ -1,3 +1,5 @@
+#[path = "support/fixtures.rs"]
+mod fixtures;
 #[path = "support/isolated.rs"]
 mod isolated;
 #[path = "support/oci_mock.rs"]
@@ -7,8 +9,8 @@ mod oci_mock;
 mod terminal;
 
 use std::fs;
-use std::path::{Path, PathBuf};
 
+use fixtures::{fixture_bytes, fixture_url};
 use predicates::str::contains;
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -18,18 +20,6 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 const WORLD: &str = "moonlit:plugin@0.4.0";
 const OLD_WORLD: &str = "moonlit:plugin@0.3.0";
 const RELEASE: &str = "# demo pipeline\nname: demo\n\nstages:\n  build:\n    - run: test-plugin.log-and-output\n";
-
-fn fixture(name: &str) -> PathBuf {
-  Path::new(env!("CARGO_MANIFEST_DIR"))
-    .join("../engine/tests/fixtures")
-    .join(name)
-    .canonicalize()
-    .expect("fixture exists")
-}
-
-fn file_url(name: &str) -> String {
-  format!("file://{}", fixture(name).display())
-}
 
 fn written_url(url: &str) -> String {
   if url.contains('\\') {
@@ -119,8 +109,8 @@ async fn registry() -> MockServer {
     )
     .await;
   }
-  let plugin = fs::read(fixture("test_plugin.wasm")).unwrap();
-  let old = fs::read(fixture("test_plugin_v0_3.wasm")).unwrap();
+  let plugin = fixture_bytes("test_plugin.wasm");
+  let old = fixture_bytes("test_plugin_v0_3.wasm");
   oci_mock::serve_plugin(&server, "acme/test-plugin", "1.1.0", &plugin, WORLD).await;
   oci_mock::serve_plugin(&server, "acme/test-plugin", "2.0.0", &old, OLD_WORLD).await;
   server
@@ -133,7 +123,7 @@ fn host(server: &MockServer) -> String {
 #[test]
 fn add_file_plugin_with_yes_writes_required_grants() {
   let project = Project::new(RELEASE);
-  let url = file_url("test_plugin.wasm");
+  let url = fixture_url("test_plugin.wasm");
 
   let assert = project
     .add(&[&url, "--yes"])
@@ -216,7 +206,7 @@ async fn pinned_version_for_another_world_fails() {
 fn no_tty_without_yes_refuses() {
   let project = Project::new(RELEASE);
 
-  project.add(&[&file_url("test_plugin.wasm")]).code(2).stderr(contains(
+  project.add(&[&fixture_url("test_plugin.wasm")]).code(2).stderr(contains(
     "error: refusing to add a plugin without a terminal to confirm; pass --yes",
   ));
 
@@ -228,7 +218,7 @@ fn add_old_world_plugin_fails() {
   let project = Project::new(RELEASE);
 
   project
-    .add(&[&file_url("test_plugin_v0_3.wasm"), "--yes"])
+    .add(&[&fixture_url("test_plugin_v0_3.wasm"), "--yes"])
     .code(3)
     .stderr(contains(OLD_WORLD))
     .stderr(contains(WORLD));
@@ -240,10 +230,10 @@ fn add_old_world_plugin_fails() {
 fn add_name_collision_suggests_name_flag() {
   let release = format!(
     "name: demo\nplugins:\n  - name: test-plugin\n    url: {}\nstages:\n  build:\n    - run: test-plugin.echo\n",
-    file_url("pdk_sample.wasm")
+    fixture_url("pdk_sample.wasm")
   );
   let project = Project::new(&release);
-  let url = file_url("test_plugin.wasm");
+  let url = fixture_url("test_plugin.wasm");
 
   project
     .add(&[&url, "--yes"])
@@ -262,7 +252,7 @@ fn add_name_collision_suggests_name_flag() {
 
 #[test]
 fn add_of_a_url_already_declared_points_at_update_before_consent() {
-  let url = file_url("test_plugin.wasm");
+  let url = fixture_url("test_plugin.wasm");
   let release = format!("name: demo\nplugins:\n  - name: other\n    url: {url}\nstages:\n  build:\n    - run: other.echo\n");
   let project = Project::new(&release);
 
@@ -314,7 +304,7 @@ fn add_component_without_the_plugin_contract_fails_with_the_contract_message() {
 #[test]
 fn add_into_a_release_file_without_stages_writes_the_plugin() {
   let project = Project::new("name: demo\n");
-  let url = file_url("test_plugin.wasm");
+  let url = fixture_url("test_plugin.wasm");
 
   project
     .add(&[&url, "--yes"])
@@ -347,7 +337,7 @@ fn add_refuses_plain_http_to_a_remote_registry() {
 fn on_a_terminal_yes_to_the_optional_grant_and_the_write_adds_both_grants() {
   let project = Project::new(RELEASE);
 
-  let (output, _) = project.add_on_terminal(&[&file_url("test_plugin.wasm")], b"yy");
+  let (output, _) = project.add_on_terminal(&[&fixture_url("test_plugin.wasm")], b"yy");
 
   let stdout = String::from_utf8(output.stdout).unwrap();
   assert_eq!(output.status.code(), Some(0), "{stdout}");
@@ -362,7 +352,7 @@ fn on_a_terminal_yes_to_the_optional_grant_and_the_write_adds_both_grants() {
 fn on_a_terminal_no_to_the_write_changes_nothing() {
   let project = Project::new(RELEASE);
 
-  let (output, _) = project.add_on_terminal(&[&file_url("test_plugin.wasm")], b"yn");
+  let (output, _) = project.add_on_terminal(&[&fixture_url("test_plugin.wasm")], b"yn");
 
   let stdout = String::from_utf8(output.stdout).unwrap();
   assert_eq!(output.status.code(), Some(1), "{stdout}");
@@ -375,7 +365,7 @@ fn on_a_terminal_no_to_the_write_changes_nothing() {
 fn on_a_terminal_ctrl_c_at_a_prompt_changes_nothing() {
   let project = Project::new(RELEASE);
 
-  let (output, _) = project.add_on_terminal(&[&file_url("test_plugin.wasm")], b"\x03");
+  let (output, _) = project.add_on_terminal(&[&fixture_url("test_plugin.wasm")], b"\x03");
 
   let stdout = String::from_utf8(output.stdout).unwrap();
   assert_eq!(output.status.code(), Some(1), "{stdout}");
@@ -388,7 +378,7 @@ fn on_a_terminal_ctrl_c_at_a_prompt_changes_nothing() {
 fn on_a_terminal_the_screen_and_the_diff_go_to_the_terminal_before_the_question() {
   let project = Project::new(RELEASE);
 
-  let (output, screen) = project.add_on_terminal(&[&file_url("test_plugin.wasm")], b"yy");
+  let (output, screen) = project.add_on_terminal(&[&fixture_url("test_plugin.wasm")], b"yy");
 
   let stdout = String::from_utf8(output.stdout).unwrap();
   assert_eq!(output.status.code(), Some(0), "{stdout}");
