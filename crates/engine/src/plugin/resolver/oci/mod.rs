@@ -495,6 +495,23 @@ mod tests {
     assert!(matches!(err, ResolveError::Io(_)), "{err:?}");
   }
 
+  #[tokio::test]
+  async fn failing_to_store_the_plugin_is_an_io_error() {
+    let registry = registry(Artifact::default()).await;
+    let dir = tempfile::tempdir().unwrap();
+    let cache = cache_at(&dir, &Arc::new(AtomicU64::new(1_000)));
+    std::fs::write(dir.path().join("plugins"), b"file").unwrap();
+    let raw_ref = format!("{}/w/plugin:1.0.0", registry.host);
+
+    let err = resolve_from(&registry.host, &raw_ref, false, &cache, None).await.unwrap_err();
+
+    assert!(matches!(err, ResolveError::Io(_)), "{err:?}");
+    assert_eq!(
+      cache.read_ref(&raw_ref, Duration::from_mins(15)),
+      Some(registry.manifest_digest)
+    );
+  }
+
   async fn failing_resolve(status: u16, body: &str) -> ResolveError {
     let (_server, host) = failing_registry(status, body).await;
     let dir = tempfile::tempdir().unwrap();
