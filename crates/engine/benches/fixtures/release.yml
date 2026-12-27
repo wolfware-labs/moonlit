@@ -66,6 +66,7 @@ stages:
   build:
     - name: compile
       run: cargo.build
+      cpuTimeLimit: 20m
       config:
         profile: release
         features: [tls, metrics]
