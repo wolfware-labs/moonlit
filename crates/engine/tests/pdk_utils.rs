@@ -7,7 +7,7 @@ use moonlit_engine::plugin::host::{NullSink, ReleaseContext};
 use moonlit_engine::plugin::middleware::MiddlewareResult;
 use moonlit_engine::plugin::{Plugin, PluginInstance, PluginInstanceConfig};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use wiremock::matchers::{body_bytes, method, path};
+use wiremock::matchers::{body_bytes, header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const FIXTURE: &[u8] = include_bytes!("fixtures/pdk_sample.wasm");
@@ -59,6 +59,9 @@ async fn post(plugin: &mut PluginInstance, config: &serde_json::Value) -> Middle
 #[derive(Clone, Copy)]
 enum Upload {
   Close,
+  Unread,
+  ReadLater,
+  CutAnswer,
 }
 
 async fn answers_early(upload: Upload) -> String {
@@ -72,10 +75,26 @@ async fn answers_early(upload: Upload) -> String {
           return;
         }
         match upload {
-          Upload::Close => {
+          Upload::Close | Upload::Unread => {
             let _ = stream
               .write_all(b"HTTP/1.1 413 Payload Too Large\r\nContent-Length: 9\r\n\r\ntoo large")
               .await;
+            if matches!(upload, Upload::Unread) {
+              std::future::pending::<()>().await;
+            }
+          }
+          Upload::CutAnswer => {
+            let _ = stream
+              .write_all(b"HTTP/1.1 413 Payload Too Large\r\nContent-Length: 9\r\n\r\ntoo")
+              .await;
+          }
+          Upload::ReadLater => {
+            let _ = stream
+              .write_all(b"HTTP/1.1 413 Payload Too Large\r\nContent-Length: 9\r\n\r\n")
+              .await;
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            while let Ok(Ok(1..)) = tokio::time::timeout(Duration::from_millis(500), stream.read(&mut request)).await {}
+            let _ = stream.write_all(b"too large").await;
           }
         }
       });
@@ -187,6 +206,120 @@ async fn a_small_request_keeps_an_early_answer() {
       assert_eq!(map["body"], serde_json::json!("too large"), "{size} bytes, attempt {attempt}");
     }
   }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_body_of_any_size_is_delivered() {
+  let mut plugin = instance(cfg(perms(vec!["127.0.0.1"], vec![]), vec![])).await;
+  for size in [0, 4097, 2 * 1024 * 1024, 3 * 1024 * 1024] {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+      .and(path("/upload"))
+      .and(body_bytes(pattern(size)))
+      .respond_with(ResponseTemplate::new(201))
+      .expect(1)
+      .mount(&server)
+      .await;
+    let config = serde_json::json!({ "url": format!("{}/upload", server.uri()), "size": size });
+    let result = post(&mut plugin, &config).await;
+    assert!(result.successful, "{size} bytes: {result:?}");
+    let map: std::collections::HashMap<_, _> = result.output.into_iter().collect();
+    assert_eq!(map["status"], serde_json::json!(201), "{size} bytes");
+  }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_large_body_to_a_denied_host_reports_the_denial() {
+  let server = MockServer::start().await;
+  let mut plugin = instance(cfg(perms(vec!["example.com"], vec![]), vec![])).await;
+  let config = serde_json::json!({ "url": format!("{}/upload", server.uri()), "size": 3 * 1024 * 1024 });
+  let result = post(&mut plugin, &config).await;
+  assert!(!result.successful, "{result:?}");
+  let message = result.error_message.unwrap();
+  assert!(message.contains("HttpRequestDenied"), "{message}");
+  assert!(message.contains("permissions.network"), "{message}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_large_body_reports_a_refused_connection() {
+  let mut plugin = instance(cfg(perms(vec!["127.0.0.1"], vec![]), vec![])).await;
+  let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+  let addr = listener.local_addr().unwrap();
+  drop(listener);
+  let config = serde_json::json!({ "url": format!("http://{addr}/upload"), "size": 3 * 1024 * 1024 });
+  let result = post(&mut plugin, &config).await;
+  assert!(!result.successful, "{result:?}");
+  let message = result.error_message.unwrap();
+  assert!(message.contains("ConnectionRefused"), "{message}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_timeout_covers_the_upload() {
+  let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+  let addr = listener.local_addr().unwrap();
+  let mut plugin = instance(cfg(perms(vec!["127.0.0.1"], vec![]), vec![])).await;
+  let config = serde_json::json!({ "url": format!("http://{addr}/upload"), "size": 32 * 1024 * 1024, "timeoutMs": 1000 });
+  let result = post(&mut plugin, &config).await;
+  assert!(!result.successful, "{result:?}");
+  let message = result.error_message.unwrap();
+  assert!(message.contains("ConnectionReadTimeout"), "{message}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_ends_an_upload_the_server_does_not_read() {
+  let url = answers_early(Upload::Unread).await;
+  let mut plugin = instance(cfg(perms(vec!["127.0.0.1"], vec![]), vec![])).await;
+  let config = serde_json::json!({ "url": url, "size": 32 * 1024 * 1024 });
+  let result = post(&mut plugin, &config).await;
+  assert!(result.successful, "{result:?}");
+  let map: std::collections::HashMap<_, _> = result.output.into_iter().collect();
+  assert_eq!(map["status"], serde_json::json!(413));
+  assert_eq!(map["body"], serde_json::json!("too large"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_survives_an_unfinished_upload() {
+  let url = answers_early(Upload::ReadLater).await;
+  let mut plugin = instance(cfg(perms(vec!["127.0.0.1"], vec![]), vec![])).await;
+  let config = serde_json::json!({ "url": url, "size": 32 * 1024 * 1024 });
+  let result = post(&mut plugin, &config).await;
+  assert!(result.successful, "{result:?}");
+  let map: std::collections::HashMap<_, _> = result.output.into_iter().collect();
+  assert_eq!(map["status"], serde_json::json!(413));
+  assert_eq!(map["body"], serde_json::json!("too large"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_declared_content_length_is_delivered() {
+  let size = 3 * 1024 * 1024;
+  let server = MockServer::start().await;
+  Mock::given(method("POST"))
+    .and(path("/upload"))
+    .and(header("content-length", size.to_string()))
+    .and(body_bytes(pattern(size)))
+    .respond_with(ResponseTemplate::new(201))
+    .expect(1)
+    .mount(&server)
+    .await;
+  let config = serde_json::json!({ "url": format!("{}/upload", server.uri()), "size": size, "declaredLength": size });
+  let mut plugin = instance(cfg(perms(vec!["127.0.0.1"], vec![]), vec![])).await;
+  let result = post(&mut plugin, &config).await;
+  assert!(result.successful, "{result:?}");
+  let map: std::collections::HashMap<_, _> = result.output.into_iter().collect();
+  assert_eq!(map["status"], serde_json::json!(201));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_cut_short_is_named() {
+  let url = answers_early(Upload::CutAnswer).await;
+  let mut plugin = instance(cfg(perms(vec!["127.0.0.1"], vec![]), vec![])).await;
+  let config = serde_json::json!({ "url": url, "size": 0 });
+  let result = post(&mut plugin, &config).await;
+  assert!(!result.successful, "{result:?}");
+  let message = result.error_message.unwrap();
+  assert!(message.starts_with("body read:"), "{message}");
+  assert!(message.contains("error reading a body from connection"), "{message}");
+  assert!(!message.contains("handle:"), "{message}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

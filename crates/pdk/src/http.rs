@@ -116,6 +116,8 @@ impl Request<'_> {
     self.body = Some(bytes);
     self
   }
+  /// Limits the connection, and then the wait for the response, which includes sending a large body.
+  /// Each is 10 minutes when not set.
   pub fn timeout_ms(mut self, ms: u64) -> Self {
     self.timeout_ms = Some(ms);
     self
@@ -126,6 +128,7 @@ impl Request<'_> {
       return Err(e);
     }
     let (scheme, authority, path_with_query) = parse_url(&self.url)?;
+    check_content_length(&self.headers, self.body.as_ref().map_or(0, Vec::len))?;
     let mut headers = self.headers;
     if !headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("accept-encoding")) {
       headers.push(("accept-encoding".to_string(), "gzip".to_string()));
@@ -141,6 +144,18 @@ impl Request<'_> {
     };
     let raw = self.host.http_send(&req)?;
     Response::from_raw(raw)
+  }
+}
+
+/// Refuses a `content-length` header that is not the length of the body. The host notices a mismatch in a large body only
+/// after it has sent a part, and can miss it: the server then takes that part for the whole body.
+fn check_content_length(headers: &[(String, String)], body_len: usize) -> Result<(), String> {
+  let wrong = headers
+    .iter()
+    .find(|(name, value)| name.eq_ignore_ascii_case("content-length") && value.parse() != Ok(body_len));
+  match wrong {
+    Some((_, value)) => Err(format!("content-length is {value}, but the body has {body_len} bytes")),
+    None => Ok(()),
   }
 }
 
@@ -272,6 +287,69 @@ mod tests {
         .iter()
         .any(|(k, v)| k == "content-type" && v == "application/json")
     );
+  }
+
+  #[test]
+  fn a_wrong_content_length_is_refused_before_sending() {
+    let host = MockHost::new().with_http_response(201, b"");
+    let ctx = Context::new(&host, "/w".into(), "s".into());
+    for declared in ["4", "6", "five"] {
+      let error = ctx
+        .http()
+        .post("https://h/upload")
+        .header("Content-Length", declared)
+        .body_bytes(b"hello".to_vec())
+        .send()
+        .err()
+        .expect("expected a length error");
+      assert_eq!(error, format!("content-length is {declared}, but the body has 5 bytes"));
+    }
+    let error = ctx
+      .http()
+      .post("https://h/upload")
+      .header("content-length", "5")
+      .send()
+      .err()
+      .expect("expected a length error");
+    assert_eq!(error, "content-length is 5, but the body has 0 bytes");
+    let error = ctx
+      .http()
+      .post("https://h/upload")
+      .header("content-length", "5")
+      .header("Content-Length", "3")
+      .header("content-length", "8")
+      .body_bytes(b"hello".to_vec())
+      .send()
+      .err()
+      .expect("expected the first wrong length");
+    assert_eq!(error, "content-length is 3, but the body has 5 bytes");
+    assert!(host.recorded_requests().is_empty());
+  }
+
+  #[test]
+  fn a_matching_content_length_is_sent() {
+    let host = MockHost::new().with_http_response(201, b"").with_http_response(201, b"");
+    let ctx = Context::new(&host, "/w".into(), "s".into());
+    ctx
+      .http()
+      .post("https://h/upload")
+      .header("content-length", "5")
+      .body_bytes(b"hello".to_vec())
+      .send()
+      .unwrap();
+    ctx
+      .http()
+      .post("https://h/upload")
+      .header("content-length", "0")
+      .send()
+      .unwrap();
+    let requests = host.recorded_requests();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0].body.as_deref(), Some(&b"hello"[..]));
+    assert_eq!(requests[1].body, None);
+    for (request, length) in requests.iter().zip(["5", "0"]) {
+      assert!(request.headers.iter().any(|(k, v)| k == "content-length" && v == length));
+    }
   }
 
   #[test]
