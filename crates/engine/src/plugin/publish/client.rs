@@ -111,8 +111,8 @@ fn digest_from_url(url: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::plugin::artifact::LAYER_MEDIA_TYPE;
   use crate::plugin::artifact::tests::metadata;
-  use crate::plugin::artifact::{LAYER_MEDIA_TYPE, PLUGIN_WORLD};
   use crate::plugin::resolver::oci::CONFIG_MEDIA_TYPE;
 
   enum MockOutcome {
@@ -185,7 +185,7 @@ mod tests {
     assert_eq!(seen.layer_data, b"\0asm-body");
     assert_eq!(seen.config_media, CONFIG_MEDIA_TYPE);
     assert_eq!(seen.artifact_type.as_deref(), Some("application/vnd.wasm.component.v1+wasm"));
-    assert_eq!(seen.config_json["moonlit"]["world"], PLUGIN_WORLD);
+    assert_eq!(seen.config_json["moonlit"]["world"], "moonlit:plugin@0.4.7");
   }
 
   #[tokio::test]

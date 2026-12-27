@@ -17,6 +17,7 @@ pub struct PluginArtifact {
 
 #[derive(Debug, Clone)]
 pub struct PluginArtifactMetadata {
+  pub world: String,
   pub plugin_name: String,
   pub version: String,
   pub description: String,
@@ -33,7 +34,7 @@ impl PluginArtifact {
     let layer_digest = layer.sha256_digest();
 
     let mut moonlit = serde_json::Map::new();
-    moonlit.insert("world".into(), PLUGIN_WORLD.into());
+    moonlit.insert("world".into(), meta.world.clone().into());
     moonlit.insert("middlewares".into(), serde_json::Value::from(meta.middlewares.clone()));
     moonlit.insert(
       "permissions".into(),
@@ -81,6 +82,7 @@ pub(crate) mod tests {
 
   pub(crate) fn metadata() -> PluginArtifactMetadata {
     PluginArtifactMetadata {
+      world: "moonlit:plugin@0.4.7".into(),
       plugin_name: "git".into(),
       version: "2.0.0".into(),
       description: "Git plugin".into(),
@@ -123,7 +125,7 @@ pub(crate) mod tests {
     assert_eq!(manifest.artifact_type.as_deref(), Some(ARTIFACT_TYPE));
 
     let cfg: serde_json::Value = serde_json::from_slice(&config.data).unwrap();
-    assert_eq!(cfg["moonlit"]["world"], PLUGIN_WORLD);
+    assert_eq!(cfg["moonlit"]["world"], "moonlit:plugin@0.4.7");
     assert_eq!(cfg["moonlit"]["middlewares"], serde_json::json!(["build", "test"]));
     assert_eq!(cfg["moonlit"]["sdkVersion"], "0.1.0");
     assert!(cfg["layerDigests"][0].as_str().unwrap().starts_with("sha256:"));
