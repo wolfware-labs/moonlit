@@ -2,6 +2,12 @@
 
 All notable changes to the Moonlit CLI are documented here.
 
+## [6.0.2](https://github.com/wolfware-labs/moonlit/compare/moonlit-v6.0.1...moonlit-v6.0.2) (2026-12-27)
+
+### Bug Fixes
+
+* **cli:** deliver every log line to a slow reader ([#103](https://github.com/wolfware-labs/moonlit/issues/103)) ([b6a4e53](https://github.com/wolfware-labs/moonlit/commit/b6a4e530b648c5141ab3f7acc09e2ac3abd210bc)), closes [#94](https://github.com/wolfware-labs/moonlit/issues/94)
+
 ## [6.0.1](https://github.com/wolfware-labs/moonlit/compare/moonlit-v6.0.0...moonlit-v6.0.1) (2026-12-24)
 
 ### Bug Fixes
