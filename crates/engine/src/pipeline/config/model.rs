@@ -61,7 +61,6 @@ pub struct Step {
   pub condition: Option<String>,
   pub halt_if: Option<String>,
   pub continue_on_error: bool,
-  /// How long the step's plugin may compute; the engine's limit when `None`.
   pub cpu_time_limit: Option<Duration>,
   pub config: ConfigMap,
 }
