@@ -62,6 +62,16 @@ jobs:
           name: moonlit-linux-amd64
           path: dist/linux/amd64/moonlit
           retention-days: 1
+      # The tests above load the checked-in fixture. This one is built from the
+      # kit's source, so a kit change without a new fixture is still tested.
+      # Keep `--all`: with `-p`, Cargo picks other features and rebuilds
+      # dependencies that the test step already built.
+      - name: plugin kit on wasm
+        run: |
+          cargo clippy --locked -p moonlit-pdk --target wasm32-wasip2 -- -D warnings
+          cargo build --locked --release --target wasm32-wasip2 --manifest-path fixtures/pdk-sample/Cargo.toml --target-dir target
+          cp target/wasm32-wasip2/release/pdk_sample.wasm crates/engine/tests/fixtures/pdk_sample.wasm
+          cargo test --locked --all --no-fail-fast --test pdk_utils --test pdk_sample
 
   test-os:
     name: test (${{ matrix.os }})
