@@ -17,6 +17,7 @@ use tokio_util::sync::CancellationToken;
 use within::within_limit;
 
 const FIXTURE: &[u8] = include_bytes!("fixtures/test_plugin.wasm");
+const SPIN: &[u8] = include_bytes!("fixtures/test_plugin_spin.wasm");
 const SPINS_EVERYWHERE: &str = include_str!("fixtures/spins_everywhere.wat");
 
 /// Time in which other processes run counts too, so a good call needs room under it on a busy machine.
@@ -118,6 +119,31 @@ async fn a_call_that_waits_forever_ends_at_the_elapsed_limit() {
   let error = within_limit(plugin.execute("sleep", context(), &config)).await.unwrap_err();
   assert!(matches!(error, PluginError::Trap { .. }), "{error:?}");
   assert!(error.to_string().contains("it did not finish within 500ms"), "{error}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_instance_that_reached_a_limit_refuses_every_later_call() {
+  let short_elapsed = CallLimits {
+    elapsed: Some(Duration::from_millis(500)),
+    ..CallLimits::default()
+  };
+  let endless = serde_json::json!({ "ms": "600000" });
+  let config = serde_json::json!({});
+  for (middleware, limits) in [("spin", SHORT_CPU), ("sleep", short_elapsed)] {
+    let mut plugin = instance(SPIN, limits).await;
+    within_limit(plugin.execute(middleware, context(), &endless))
+      .await
+      .unwrap_err();
+
+    assert!(plugin.describe().await.is_err(), "describe after {middleware}");
+    assert!(plugin.init(&config).await.is_err(), "init after {middleware}");
+    assert!(
+      plugin.list_middlewares().await.is_err(),
+      "list-middlewares after {middleware}"
+    );
+    let executed = plugin.execute("log-and-output", context(), &config).await;
+    assert!(executed.is_err(), "execute after {middleware}: {executed:?}");
+  }
 }
 
 /// Runs steps `s1` and `s2` of one plugin, each given as its extra fields and its config.
