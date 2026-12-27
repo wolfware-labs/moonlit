@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::io::Write;
 use std::sync::Arc;
 use std::time::Duration;
@@ -56,6 +57,12 @@ async fn post(plugin: &mut PluginInstance, config: &serde_json::Value) -> Middle
     .expect("execute Ok")
 }
 
+#[track_caller]
+fn upload_output(result: MiddlewareResult, context: impl std::fmt::Display) -> HashMap<String, serde_json::Value> {
+  assert!(result.successful, "{context}: {result:?}");
+  result.output.into_iter().collect()
+}
+
 #[derive(Clone, Copy)]
 enum Upload {
   Close,
@@ -65,6 +72,8 @@ enum Upload {
 }
 
 async fn answers_early(upload: Upload) -> String {
+  const HEAD: &[u8] = b"HTTP/1.1 413 Payload Too Large\r\nContent-Length: 9\r\n\r\n";
+
   let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
   let addr = listener.local_addr().unwrap();
   tokio::spawn(async move {
@@ -76,22 +85,16 @@ async fn answers_early(upload: Upload) -> String {
         }
         match upload {
           Upload::Close | Upload::Unread => {
-            let _ = stream
-              .write_all(b"HTTP/1.1 413 Payload Too Large\r\nContent-Length: 9\r\n\r\ntoo large")
-              .await;
+            let _ = stream.write_all(&[HEAD, b"too large"].concat()).await;
             if matches!(upload, Upload::Unread) {
               std::future::pending::<()>().await;
             }
           }
           Upload::CutAnswer => {
-            let _ = stream
-              .write_all(b"HTTP/1.1 413 Payload Too Large\r\nContent-Length: 9\r\n\r\ntoo")
-              .await;
+            let _ = stream.write_all(&[HEAD, b"too"].concat()).await;
           }
           Upload::ReadLater => {
-            let _ = stream
-              .write_all(b"HTTP/1.1 413 Payload Too Large\r\nContent-Length: 9\r\n\r\n")
-              .await;
+            let _ = stream.write_all(HEAD).await;
             tokio::time::sleep(Duration::from_millis(300)).await;
             while let Ok(Ok(1..)) = tokio::time::timeout(Duration::from_millis(500), stream.read(&mut request)).await {}
             let _ = stream.write_all(b"too large").await;
@@ -187,8 +190,7 @@ async fn a_body_of_one_chunk_is_delivered() {
   let config = serde_json::json!({ "url": format!("{}/upload", server.uri()), "size": size });
   let mut plugin = instance(cfg(perms(vec!["127.0.0.1"], vec![]), vec![])).await;
   let result = post(&mut plugin, &config).await;
-  assert!(result.successful, "{result:?}");
-  let map: std::collections::HashMap<_, _> = result.output.into_iter().collect();
+  let map = upload_output(result, &config);
   assert_eq!(map["status"], serde_json::json!(201));
 }
 
@@ -200,8 +202,7 @@ async fn a_small_request_keeps_an_early_answer() {
     let config = serde_json::json!({ "url": url, "size": size });
     for attempt in 1..=50 {
       let result = post(&mut plugin, &config).await;
-      assert!(result.successful, "{size} bytes, attempt {attempt}: {result:?}");
-      let map: std::collections::HashMap<_, _> = result.output.into_iter().collect();
+      let map = upload_output(result, format_args!("{size} bytes, attempt {attempt}"));
       assert_eq!(map["status"], serde_json::json!(413), "{size} bytes, attempt {attempt}");
       assert_eq!(map["body"], serde_json::json!("too large"), "{size} bytes, attempt {attempt}");
     }
@@ -222,8 +223,7 @@ async fn a_body_of_any_size_is_delivered() {
       .await;
     let config = serde_json::json!({ "url": format!("{}/upload", server.uri()), "size": size });
     let result = post(&mut plugin, &config).await;
-    assert!(result.successful, "{size} bytes: {result:?}");
-    let map: std::collections::HashMap<_, _> = result.output.into_iter().collect();
+    let map = upload_output(result, &config);
     assert_eq!(map["status"], serde_json::json!(201), "{size} bytes");
   }
 }
@@ -243,9 +243,9 @@ async fn a_large_body_to_a_denied_host_reports_the_denial() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_large_body_reports_a_refused_connection() {
   let mut plugin = instance(cfg(perms(vec!["127.0.0.1"], vec![]), vec![])).await;
-  let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-  let addr = listener.local_addr().unwrap();
-  drop(listener);
+  let socket = tokio::net::TcpSocket::new_v4().unwrap();
+  socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+  let addr = socket.local_addr().unwrap();
   let config = serde_json::json!({ "url": format!("http://{addr}/upload"), "size": 3 * 1024 * 1024 });
   let result = post(&mut plugin, &config).await;
   assert!(!result.successful, "{result:?}");
@@ -271,8 +271,7 @@ async fn an_answer_ends_an_upload_the_server_does_not_read() {
   let mut plugin = instance(cfg(perms(vec!["127.0.0.1"], vec![]), vec![])).await;
   let config = serde_json::json!({ "url": url, "size": 32 * 1024 * 1024 });
   let result = post(&mut plugin, &config).await;
-  assert!(result.successful, "{result:?}");
-  let map: std::collections::HashMap<_, _> = result.output.into_iter().collect();
+  let map = upload_output(result, &config);
   assert_eq!(map["status"], serde_json::json!(413));
   assert_eq!(map["body"], serde_json::json!("too large"));
 }
@@ -283,8 +282,7 @@ async fn an_answer_survives_an_unfinished_upload() {
   let mut plugin = instance(cfg(perms(vec!["127.0.0.1"], vec![]), vec![])).await;
   let config = serde_json::json!({ "url": url, "size": 32 * 1024 * 1024 });
   let result = post(&mut plugin, &config).await;
-  assert!(result.successful, "{result:?}");
-  let map: std::collections::HashMap<_, _> = result.output.into_iter().collect();
+  let map = upload_output(result, &config);
   assert_eq!(map["status"], serde_json::json!(413));
   assert_eq!(map["body"], serde_json::json!("too large"));
 }
@@ -304,8 +302,7 @@ async fn a_declared_content_length_is_delivered() {
   let config = serde_json::json!({ "url": format!("{}/upload", server.uri()), "size": size, "declaredLength": size });
   let mut plugin = instance(cfg(perms(vec!["127.0.0.1"], vec![]), vec![])).await;
   let result = post(&mut plugin, &config).await;
-  assert!(result.successful, "{result:?}");
-  let map: std::collections::HashMap<_, _> = result.output.into_iter().collect();
+  let map = upload_output(result, &config);
   assert_eq!(map["status"], serde_json::json!(201));
 }
 
