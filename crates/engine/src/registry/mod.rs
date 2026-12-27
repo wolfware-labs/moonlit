@@ -256,13 +256,13 @@ impl RegistryClient {
     Ok(data.package.map(|p| p.versions).unwrap_or_default())
   }
 
-  /// Returns the highest non-yanked version allowed by `rule` that was built for `world`, asking about ten candidates
-  /// at a time.
+  /// Returns the highest non-yanked version allowed by `rule` built for a contract `supports` accepts,
+  /// asking about ten candidates at a time.
   pub async fn newest_compatible(
     &self,
     org: &str,
     name: &str,
-    world: &str,
+    supports: fn(&str) -> bool,
     rule: VersionRule,
   ) -> Result<Option<VersionDetail>, RegistryError> {
     let mut candidates: Vec<(Version, String)> = self
@@ -276,18 +276,18 @@ impl RegistryClient {
     candidates.sort_by(|a, b| b.0.cmp(&a.0));
 
     for batch in candidates.chunks(MAX_CANDIDATES) {
-      if let Some(detail) = self.first_for_world(org, name, world, batch).await? {
+      if let Some(detail) = self.first_supported(org, name, supports, batch).await? {
         return Ok(Some(detail));
       }
     }
     Ok(None)
   }
 
-  async fn first_for_world(
+  async fn first_supported(
     &self,
     org: &str,
     name: &str,
-    world: &str,
+    supports: fn(&str) -> bool,
     batch: &[(Version, String)],
   ) -> Result<Option<VersionDetail>, RegistryError> {
     let mut lookups = tokio::task::JoinSet::new();
@@ -303,7 +303,7 @@ impl RegistryClient {
 
     for (_, answer) in answers {
       if let Some(detail) = answer?
-        && detail.world_version.as_deref() == Some(world)
+        && detail.world_version.as_deref().is_some_and(supports)
       {
         return Ok(Some(detail));
       }

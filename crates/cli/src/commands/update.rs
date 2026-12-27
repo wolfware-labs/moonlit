@@ -2,7 +2,7 @@ use std::cmp::Ordering;
 
 use moonlit_engine::pipeline::config::{Permissions, parse_config};
 use moonlit_engine::plugin::permissions::{DeclaredPermission, grant_missing, is_covered, uncovered_required};
-use moonlit_engine::plugin::publish::PLUGIN_WORLD;
+use moonlit_engine::plugin::world::supports;
 use moonlit_engine::registry::{RegistryClient, RegistryError, VerificationStatus, VersionRule};
 use semver::Version;
 
@@ -139,7 +139,7 @@ async fn plan(
   };
   let lookup = async {
     RegistryClient::for_host(&reference.host)?
-      .newest_compatible(&reference.org, &reference.name, PLUGIN_WORLD, rule)
+      .newest_compatible(&reference.org, &reference.name, supports, rule)
       .await
   };
   let detail = match lookup.await {

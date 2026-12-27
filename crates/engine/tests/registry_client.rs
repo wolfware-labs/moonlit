@@ -37,6 +37,10 @@ async fn mount_version(server: &MockServer, version: &str, world: &str) {
     .await;
 }
 
+fn on_0_4(world: &str) -> bool {
+  world == "0.4.0"
+}
+
 fn summary(version: &str, yanked: bool) -> Value {
   json!({ "version": version, "yanked": yanked, "status": "VERIFIED" })
 }
@@ -91,7 +95,7 @@ async fn newest_compatible_skips_yanked_and_wrong_world() {
     pre: false,
   };
   let found = client(&server)
-    .newest_compatible("acme", "tool", "0.4.0", rule)
+    .newest_compatible("acme", "tool", on_0_4, rule)
     .await
     .unwrap()
     .unwrap();
@@ -113,12 +117,28 @@ async fn newest_compatible_skips_versions_built_for_another_world() {
     pre: false,
   };
   let found = client(&server)
-    .newest_compatible("acme", "tool", "0.4.0", rule)
+    .newest_compatible("acme", "tool", on_0_4, rule)
     .await
     .unwrap()
     .unwrap();
 
   assert_eq!(found.version, "1.9.0");
+}
+
+#[tokio::test]
+async fn newest_compatible_takes_the_newest_of_several_supported_worlds() {
+  let server = MockServer::start().await;
+  mount_package(&server, json!([summary("1.9.0", false), summary("2.0.0", false)])).await;
+  mount_version(&server, "1.9.0", "0.4.0").await;
+  mount_version(&server, "2.0.0", "0.4.1").await;
+
+  let found = client(&server)
+    .newest_compatible("acme", "tool", |world| matches!(world, "0.4.0" | "0.4.1"), any_rule())
+    .await
+    .unwrap()
+    .unwrap();
+
+  assert_eq!(found.version, "2.0.0");
 }
 
 #[tokio::test]
@@ -144,7 +164,7 @@ async fn newest_compatible_skips_details_for_a_version_it_did_not_ask_for() {
     pre: false,
   };
   let found = client(&server)
-    .newest_compatible("acme", "tool", "0.4.0", rule)
+    .newest_compatible("acme", "tool", on_0_4, rule)
     .await
     .unwrap()
     .unwrap();
@@ -170,7 +190,7 @@ async fn newest_compatible_stays_in_major() {
     pre: false,
   };
   let found = client(&server)
-    .newest_compatible("acme", "tool", "0.4.0", same)
+    .newest_compatible("acme", "tool", on_0_4, same)
     .await
     .unwrap()
     .unwrap();
@@ -182,7 +202,7 @@ async fn newest_compatible_stays_in_major() {
     pre: false,
   };
   let found = client(&server)
-    .newest_compatible("acme", "tool", "0.4.0", cross)
+    .newest_compatible("acme", "tool", on_0_4, cross)
     .await
     .unwrap()
     .unwrap();
@@ -202,7 +222,7 @@ async fn newest_compatible_ignores_prereleases_unless_asked() {
     pre: false,
   };
   let found = client(&server)
-    .newest_compatible("acme", "tool", "0.4.0", stable)
+    .newest_compatible("acme", "tool", on_0_4, stable)
     .await
     .unwrap()
     .unwrap();
@@ -214,7 +234,7 @@ async fn newest_compatible_ignores_prereleases_unless_asked() {
     pre: false,
   };
   let found = client(&server)
-    .newest_compatible("acme", "tool", "0.4.0", from_stable)
+    .newest_compatible("acme", "tool", on_0_4, from_stable)
     .await
     .unwrap()
     .unwrap();
@@ -226,7 +246,7 @@ async fn newest_compatible_ignores_prereleases_unless_asked() {
     pre: true,
   };
   let found = client(&server)
-    .newest_compatible("acme", "tool", "0.4.0", pre)
+    .newest_compatible("acme", "tool", on_0_4, pre)
     .await
     .unwrap()
     .unwrap();
@@ -461,7 +481,7 @@ async fn newest_compatible_finds_a_compatible_version_behind_incompatible_newer_
   }
 
   let found = client(&server)
-    .newest_compatible("acme", "tool", "0.4.0", any_rule())
+    .newest_compatible("acme", "tool", on_0_4, any_rule())
     .await
     .unwrap();
 
@@ -479,7 +499,7 @@ async fn newest_compatible_asks_about_every_candidate_when_none_matches() {
   }
 
   let found = client(&server)
-    .newest_compatible("acme", "tool", "0.4.0", any_rule())
+    .newest_compatible("acme", "tool", on_0_4, any_rule())
     .await
     .unwrap();
 
@@ -502,7 +522,7 @@ async fn newest_compatible_looks_past_the_first_ten_and_stops_at_the_batch_that_
   }
 
   let found = client(&server)
-    .newest_compatible("acme", "tool", "0.4.0", any_rule())
+    .newest_compatible("acme", "tool", on_0_4, any_rule())
     .await
     .unwrap();
 
@@ -541,7 +561,7 @@ async fn newest_compatible_prefers_the_newest_even_when_it_answers_last() {
   }
 
   let found = client(&server)
-    .newest_compatible("acme", "tool", "0.4.0", any_rule())
+    .newest_compatible("acme", "tool", on_0_4, any_rule())
     .await
     .unwrap();
 

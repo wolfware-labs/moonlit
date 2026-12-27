@@ -1,6 +1,6 @@
 use comfy_table::{ContentLineStyle, LineStyle, Table, TableStyle};
 use console::style;
-use moonlit_engine::plugin::publish::PLUGIN_WORLD;
+use moonlit_engine::plugin::world::supports;
 use moonlit_engine::registry::{MiddlewareSummary, PackageHit, RegistryClient, RegistryError, VerificationStatus};
 
 use crate::cli::{DEFAULT_REGISTRY_HOST, OutputMode, SearchArgs};
@@ -66,7 +66,7 @@ async fn fetch(client: &RegistryClient, args: &SearchArgs) -> Result<Vec<Card>, 
     for (hit, detail) in batch.iter().zip(details) {
       let compatible = detail
         .as_ref()
-        .map(|detail| detail.world_version.as_deref() == Some(PLUGIN_WORLD));
+        .map(|detail| detail.world_version.as_deref().is_some_and(supports));
       let middlewares = detail.map_or_else(
         || {
           hit

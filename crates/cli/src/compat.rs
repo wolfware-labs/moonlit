@@ -1,6 +1,5 @@
 use moonlit_engine::pipeline::IncompatiblePlugin;
-use moonlit_engine::plugin::publish::PLUGIN_WORLD;
-use moonlit_engine::plugin::world::UNKNOWN_WORLD;
+use moonlit_engine::plugin::world::{UNKNOWN_WORLD, contract_version, supports};
 use moonlit_engine::registry::{RegistryClient, RegistryError, VerificationStatus, VersionRule};
 use semver::Version;
 
@@ -96,7 +95,7 @@ async fn lookup_suggestion(client: &RegistryClient, reference: &RegistryRef) -> 
     };
     let client = client.clone();
     let (org, name) = (reference.org.clone(), reference.name.clone());
-    async move { client.newest_compatible(&org, &name, PLUGIN_WORLD, rule).await }
+    async move { client.newest_compatible(&org, &name, supports, rule).await }
   };
   if let Ok(current) = Version::parse(&reference.tag)
     && let Some(detail) = lookup(Some(current), false).await?
@@ -172,12 +171,8 @@ pub fn hint(suggestion: &Suggestion, engine: &str) -> Option<String> {
   }
 }
 
-fn world_version(world: &str) -> Option<Version> {
-  Version::parse(world.rsplit_once('@')?.1).ok()
-}
-
 fn world_is_newer(plugin: Option<&str>, engine: &str) -> bool {
-  match (plugin.and_then(world_version), world_version(engine)) {
+  match (plugin.and_then(contract_version), contract_version(engine)) {
     (Some(p), Some(e)) => p > e,
     _ => false,
   }
@@ -220,6 +215,8 @@ mod tests {
       text.contains("this CLI supports moonlit:plugin@0.4.0 — upgrade the CLI\n"),
       "{text}"
     );
+    let patch = render(&[(plugin(Some("moonlit:plugin@0.4.1")), Suggestion::RegistryUnavailable)]);
+    assert!(patch.contains("upgrade the CLI"), "{patch}");
     let older = render(&[(plugin(Some("moonlit:plugin@0.3.0")), Suggestion::RegistryUnavailable)]);
     assert!(!older.contains("upgrade the CLI"), "{older}");
     let same = render(&[(plugin(Some("moonlit:plugin@0.4.0")), Suggestion::RegistryUnavailable)]);
