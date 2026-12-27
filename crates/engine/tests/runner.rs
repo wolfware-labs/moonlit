@@ -12,6 +12,8 @@ use moonlit_engine::pipeline::{
   EventReceiver, EventSender, Pipeline, PipelineError, PipelineEvent, PipelineOptions, PipelineSummary, event_channel,
 };
 use moonlit_engine::plugin::host::HostEventSink;
+use moonlit_engine::plugin::publish::PLUGIN_WORLD;
+use moonlit_engine::plugin::world::{check, contract_version};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use within::within_limit;
@@ -75,6 +77,32 @@ async fn happy_path_runs_step_and_emits_events() {
     &|e| matches!(e, PipelineEvent::StepFinished { step, .. } if step == "s1")
   ));
   assert!(has(&|e| matches!(e, PipelineEvent::PipelineFinished { .. })));
+}
+
+/// `test_plugin_v0_4.wasm` is never rebuilt, so it stays on the oldest contract this engine loads.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plugin_on_the_oldest_supported_contract_runs() {
+  let plugin = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/test_plugin_v0_4.wasm");
+  let newest = contract_version(PLUGIN_WORLD).unwrap();
+  let oldest = format!("moonlit:plugin@{}.{}.0", newest.major, newest.minor);
+  assert_eq!(check(&std::fs::read(&plugin).unwrap()).unwrap(), oldest);
+
+  let yaml = format!(
+    "name: d\nplugins:\n  - name: old\n    url: file://{}\n    permissions:\n      network: [api.example.com]\n      exec: [echo, sh]\nstages:\n  build:\n    - name: host\n      run: old.log-and-output\n    - name: run\n      run: old.run-process\n    - name: spawn\n      run: old.spawn-stream\n",
+    plugin.display()
+  );
+  let (result, events) = load_and_run(&yaml, opts()).await;
+
+  let summary = result.expect("run ok");
+  assert!(summary.successful);
+  let steps: Vec<&str> = summary.steps.iter().map(|step| step.name.as_str()).collect();
+  assert_eq!(steps, ["host", "run", "spawn"]);
+  assert!(
+    events
+      .iter()
+      .any(|event| matches!(event, PipelineEvent::StepLog { step, message, .. } if step == "host" && message.starts_with("executing in "))),
+    "the plugin's log line must arrive: {events:?}"
+  );
 }
 
 #[tokio::test(flavor = "multi_thread")]

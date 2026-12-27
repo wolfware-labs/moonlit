@@ -21,6 +21,7 @@ unused_async_trait_impl = "allow"
 
 [workspace.dependencies]
 wit-parser = "0.264.0"
+wit-component = { version = "0.264.0", default-features = false, features = ["semver-check"] }
 wit-bindgen = "0.62.0"
 saphyr-parser = "=0.0.12"
 miette = "7.6"

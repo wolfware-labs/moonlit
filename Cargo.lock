@@ -2216,6 +2216,7 @@ dependencies = [
  "wasmtime-wasi-http",
  "wat",
  "wiremock",
+ "wit-component 0.264.0",
  "wit-parser 0.264.0",
 ]
 
@@ -4681,6 +4682,7 @@ dependencies = [
  "wasm-encoder 0.264.0",
  "wasm-metadata 0.264.0",
  "wasmparser 0.264.0",
+ "wat",
  "wit-parser 0.264.0",
 ]
 

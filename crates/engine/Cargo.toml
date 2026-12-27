@@ -84,6 +84,7 @@ tempfile = { workspace = true, optional = true }
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }
 wit-parser.workspace = true
+wit-component.workspace = true
 wiremock.workspace = true
 flate2.workspace = true
 wat = "1.259"

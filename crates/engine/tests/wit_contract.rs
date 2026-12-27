@@ -1,3 +1,8 @@
+use moonlit_engine::plugin::publish::PLUGIN_WORLD;
+use moonlit_engine::plugin::world::contract_version;
+use semver::Version;
+use std::path::{Path, PathBuf};
+use wit_component::semver_check;
 use wit_parser::{PackageId, Resolve, TypeDefKind, WorldId, WorldItem, WorldKey};
 
 fn load() -> (Resolve, PackageId, WorldId) {
@@ -22,11 +27,7 @@ fn package_is_moonlit_plugin_0_4_0() {
   assert_eq!(name.version.as_ref().map(ToString::to_string).as_deref(), Some("0.4.0"));
 }
 
-/// `PLUGIN_WORLD` is stamped into every published OCI config as `moonlit.world`, and the registry
-/// rejects any manifest whose value is not exactly its own `SupportedWorld`. Nothing tied the
-/// constant to the WIT it claims to describe, which is how it sat two revisions behind: the 0.2.0
-/// bump (`b5e8543`) and the 0.3.0 bump (`8bac9d5`) both changed the contract and left it at 0.1.0.
-/// Derive the expectation from the resolved package so the next bump cannot miss it.
+/// Derives the expectation from the resolved package, so a new contract version cannot miss the constant.
 #[test]
 fn plugin_world_constant_matches_the_shipped_wit() {
   let (resolve, package_id, _) = load();
@@ -40,9 +41,8 @@ fn plugin_world_constant_matches_the_shipped_wit() {
   assert_eq!(
     moonlit_engine::plugin::publish::PLUGIN_WORLD,
     expected,
-    "PLUGIN_WORLD must name the WIT this engine ships. Bumping the contract means bumping this \
-         constant AND the registry's PublishService.SupportedWorld in the same window - the \
-         registry rejects any other value with ManifestInvalid."
+    "PLUGIN_WORLD must name the WIT this engine ships. A new contract version moves this constant, gets its record in \
+     tests/fixtures/contracts, and must be accepted by the registry in the same window."
   );
 }
 
@@ -165,4 +165,97 @@ fn world_imports_the_five_wasi_0_2_3_interfaces() {
 #[test]
 fn plugin_world_is_0_4_0() {
   assert_eq!(moonlit_engine::plugin::publish::PLUGIN_WORLD, "moonlit:plugin@0.4.0");
+}
+
+/// The engine binds `plugin-host`, so an interface that only `plugin` imports would load no plugin that uses it.
+/// `plugin-host` leaves out wasi:http, which the engine links from wasmtime.
+#[test]
+fn the_host_world_matches_the_plugin_world() {
+  let (resolve, package_id, plugin) = load();
+  let host = resolve.packages[package_id].worlds["plugin-host"];
+  let interfaces = |world: WorldId| -> Vec<String> {
+    let imports = resolve.worlds[world].imports.keys();
+    imports
+      .map(|key| resolve.name_world_key(key))
+      .filter(|name| !name.starts_with("wasi:http/"))
+      .collect()
+  };
+  let (mut plugin_imports, mut host_imports) = (interfaces(plugin), interfaces(host));
+  plugin_imports.sort_unstable();
+  host_imports.sort_unstable();
+  assert_eq!(
+    host_imports, plugin_imports,
+    "host.wit must import what the plugin world imports"
+  );
+  if let Err(error) = semver_check(resolve, host, plugin) {
+    panic!("host.wit must export what the plugin world exports: {error:#}");
+  }
+}
+
+/// The shipped contract beside one recorded version of it, as the `plugin` worlds (recorded, shipped) of one `Resolve`.
+/// The record drops its version, since a `Resolve` holds a package name and version once.
+fn beside_shipped(record: &Path) -> (Resolve, WorldId, WorldId) {
+  let (mut resolve, _, shipped) = load();
+  let version = record.file_stem().unwrap().to_str().unwrap();
+  let text = std::fs::read_to_string(record).unwrap();
+  let declaration = format!("package moonlit:plugin@{version};");
+  assert!(
+    text.contains(&declaration),
+    "{} must declare `{declaration}`",
+    record.display()
+  );
+  let package = resolve
+    .push_source(
+      &record.display().to_string(),
+      &text.replace(&declaration, "package moonlit:plugin;"),
+    )
+    .unwrap();
+  let recorded = resolve.packages[package].worlds["plugin"];
+  (resolve, recorded, shipped)
+}
+
+/// The recorded contract versions of the minor version `PLUGIN_WORLD` names, oldest first.
+fn records() -> Vec<(Version, PathBuf)> {
+  let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/contracts");
+  let mut records: Vec<(Version, PathBuf)> = std::fs::read_dir(folder)
+    .unwrap()
+    .map(|entry| entry.unwrap().path())
+    .map(|path| (Version::parse(path.file_stem().unwrap().to_str().unwrap()).unwrap(), path))
+    .collect();
+  records.sort();
+  records
+}
+
+/// The CLI loads a plugin built for any patch version up to its own, so each of them has a record here.
+#[test]
+fn every_supported_contract_version_is_recorded() {
+  let shipped = contract_version(PLUGIN_WORLD).unwrap();
+  let expected: Vec<Version> = (0..=shipped.patch)
+    .map(|patch| Version::new(shipped.major, shipped.minor, patch))
+    .collect();
+  let recorded: Vec<Version> = records().into_iter().map(|(version, _)| version).collect();
+  assert_eq!(
+    recorded, expected,
+    "tests/fixtures/contracts holds one WIT file per supported version"
+  );
+}
+
+#[test]
+fn the_shipped_contract_only_adds_to_every_supported_version() {
+  for (version, path) in records() {
+    let (resolve, recorded, shipped) = beside_shipped(&path);
+    if let Err(error) = semver_check(resolve, recorded, shipped) {
+      panic!("a plugin built for {version} no longer fits {PLUGIN_WORLD}; raise the minor version: {error:#}");
+    }
+  }
+}
+
+/// A released version never changes: an addition raises the patch version and gets a record of its own.
+#[test]
+fn the_shipped_contract_adds_nothing_to_its_own_record() {
+  let (version, path) = records().pop().unwrap();
+  let (resolve, recorded, shipped) = beside_shipped(&path);
+  if let Err(error) = semver_check(resolve, shipped, recorded) {
+    panic!("the WIT has more than {version} recorded; raise the patch version and record it: {error:#}");
+  }
 }
