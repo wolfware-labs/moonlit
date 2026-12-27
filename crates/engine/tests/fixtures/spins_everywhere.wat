@@ -1,0 +1,57 @@
+;; A plugin whose every function computes forever.
+(component
+  (import "moonlit:plugin/types@0.4.0" (instance $types
+    (type $release-context' (record (field "working-directory" string) (field "step-name" string)))
+    (export "release-context" (type (eq $release-context')))
+    (type $output (tuple string string))
+    (type $middleware-result' (record
+      (field "successful" bool)
+      (field "error-message" (option string))
+      (field "warnings" (list string))
+      (field "output" (list $output))))
+    (export "middleware-result" (type (eq $middleware-result')))
+    (type $middleware-info' (record
+      (field "name" string)
+      (field "description" string)
+      (field "input-schema" (option string))
+      (field "output-schema" (option string))))
+    (export "middleware-info" (type (eq $middleware-info')))
+    (type $permission-kind' (enum "network" "exec" "env" "filesystem-read" "filesystem-write"))
+    (export "permission-kind" (type $permission-kind (eq $permission-kind')))
+    (type $permission-request' (record
+      (field "kind" $permission-kind)
+      (field "values" (list string))
+      (field "reason" string)
+      (field "optional" bool)))
+    (export "permission-request" (type $permission-request (eq $permission-request')))
+    (type $plugin-metadata' (record
+      (field "name" string)
+      (field "version" string)
+      (field "description" string)
+      (field "icon" (option string))
+      (field "permissions" (list $permission-request))))
+    (export "plugin-metadata" (type (eq $plugin-metadata')))))
+  (alias export $types "release-context" (type $release-context))
+  (alias export $types "middleware-result" (type $middleware-result))
+  (alias export $types "middleware-info" (type $middleware-info))
+  (alias export $types "plugin-metadata" (type $plugin-metadata))
+
+  (core module $m
+    (memory (export "memory") 1)
+    (func $spin (result i32) (loop $again (br $again)) (unreachable))
+    (func (export "realloc") (param i32 i32 i32 i32) (result i32) (i32.const 1024))
+    (func (export "describe") (result i32) (call $spin))
+    (func (export "init") (param i32 i32) (result i32) (call $spin))
+    (func (export "list-middlewares") (result i32) (call $spin))
+    (func (export "execute") (param i32 i32 i32 i32 i32 i32 i32 i32) (result i32) (call $spin)))
+  (core instance $i (instantiate $m))
+
+  (func (export "describe") (result $plugin-metadata)
+    (canon lift (core func $i "describe") (memory (core memory $i "memory")) (realloc (core func $i "realloc"))))
+  (func (export "init") (param "plugin-config" string) (result (result (error string)))
+    (canon lift (core func $i "init") (memory (core memory $i "memory")) (realloc (core func $i "realloc"))))
+  (func (export "list-middlewares") (result (list $middleware-info))
+    (canon lift (core func $i "list-middlewares") (memory (core memory $i "memory")) (realloc (core func $i "realloc"))))
+  (func (export "execute") (param "middleware" string) (param "ctx" $release-context) (param "config" string)
+    (result $middleware-result)
+    (canon lift (core func $i "execute") (memory (core memory $i "memory")) (realloc (core func $i "realloc")))))

@@ -57,6 +57,7 @@ wiremock.workspace = true
 sha2.workspace = true
 hex.workspace = true
 criterion.workspace = true
+wat.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 
 [[bench]]

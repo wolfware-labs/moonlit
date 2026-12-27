@@ -2172,6 +2172,7 @@ dependencies = [
  "tokio-util",
  "toml",
  "wasmparser 0.264.0",
+ "wat",
  "wiremock",
 ]
 
