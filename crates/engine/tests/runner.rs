@@ -506,3 +506,19 @@ async fn a_step_that_waits_for_the_reader_times_out() {
   assert_eq!(err.to_string(), "pipeline execution failed: Step 's1' timed out after 200ms");
   assert_eq!(logged(&drain(&mut rx)), 0, "the plugin never ran");
 }
+
+#[tokio::test]
+async fn a_step_that_computes_forever_times_out() {
+  let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/test_plugin_spin.wasm");
+  let yaml = format!(
+    "plugins:\n  - name: tp\n    url: file://{}\n    permissions:\n      network: [api.example.com]\nstages:\n  build:\n    - name: s1\n      run: tp.spin\n",
+    fixture.display()
+  );
+  let options = PipelineOptions {
+    step_timeout: Some(Duration::from_millis(300)),
+    ..opts()
+  };
+  let (result, _events) = load_and_run(&yaml, options).await;
+  let error = result.expect_err("the step never returns");
+  assert!(error.to_string().contains("Step 's1' timed out after 300ms"), "{error}");
+}

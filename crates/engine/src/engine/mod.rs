@@ -2,6 +2,7 @@
 
 pub mod config;
 pub mod error;
+mod ticker;
 
 use crate::cache::{Cache, SystemClock};
 use crate::engine::config::EngineSettings;
@@ -41,13 +42,20 @@ impl Engine {
     #[allow(deprecated)]
     config.async_support(true);
     config.wasm_component_model(true);
+    config.epoch_interruption(true);
     config.wasm_component_model_async(false);
-    Ok(wasmtime::Engine::new(&config).map_err(anyhow::Error::from)?)
+    let engine = wasmtime::Engine::new(&config).map_err(anyhow::Error::from)?;
+    ticker::start(&engine).map_err(anyhow::Error::from)?;
+    Ok(engine)
   }
 
+  /// A store whose component gives its thread back at every tick, however long it computes.
   #[must_use]
   pub fn build_store<T>(&self, data: T) -> Store<T> {
-    Store::new(&self.wasmtime, data)
+    let mut store = Store::new(&self.wasmtime, data);
+    store.set_epoch_deadline(1);
+    store.epoch_deadline_async_yield_and_update(1);
+    store
   }
 
   pub fn load_component(&self, component_bytes: &[u8]) -> Result<Component, EngineError> {

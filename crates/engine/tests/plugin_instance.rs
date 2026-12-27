@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::time::Duration;
 
 use moonlit_engine::engine::Engine;
 use moonlit_engine::engine::config::EngineSettings;
@@ -8,6 +9,7 @@ use moonlit_engine::plugin::permissions::PermissionKind;
 use moonlit_engine::plugin::{Plugin, PluginError, PluginInstance, PluginInstanceConfig};
 
 const FIXTURE: &[u8] = include_bytes!("fixtures/test_plugin.wasm");
+const SPIN: &[u8] = include_bytes!("fixtures/test_plugin_spin.wasm");
 
 fn engine() -> Engine {
   let cache = tempfile::tempdir().unwrap();
@@ -124,4 +126,21 @@ async fn describe_accepts_a_declared_wildcard_value() {
     "{:?}",
     meta.permissions
   );
+}
+
+#[tokio::test]
+async fn a_plugin_that_computes_leaves_other_tasks_time_to_run() {
+  let mut instance = Plugin::instantiate(&engine(), SPIN, config(), Arc::new(NullSink))
+    .await
+    .unwrap();
+  let context = ReleaseContext {
+    working_directory: "/work".to_string(),
+    step_name: "spin".to_string(),
+  };
+  let endless = serde_json::json!({});
+  tokio::select! {
+    biased;
+    result = instance.execute("spin", context, &endless) => panic!("the plugin never returns: {result:?}"),
+    () = tokio::time::sleep(Duration::from_millis(50)) => {}
+  }
 }
