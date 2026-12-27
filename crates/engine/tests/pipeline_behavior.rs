@@ -2,7 +2,6 @@
 mod within;
 
 use std::path::Path;
-use std::time::Duration;
 
 use moonlit_engine::engine::Engine;
 use moonlit_engine::engine::config::EngineSettings;
@@ -40,7 +39,7 @@ fn opts(cli_args: Vec<(String, String)>) -> PipelineOptions {
 fn engine(cache_dir: &Path) -> Engine {
   Engine::new(EngineSettings {
     cache_dir: Some(cache_dir.to_path_buf()),
-    tag_ttl: Duration::from_mins(15),
+    ..EngineSettings::default()
   })
   .unwrap()
 }

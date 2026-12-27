@@ -2,11 +2,13 @@
 
 pub mod config;
 pub mod error;
+mod limits;
 mod ticker;
 
 use crate::cache::{Cache, SystemClock};
 use crate::engine::config::EngineSettings;
 use crate::engine::error::EngineError;
+pub use crate::engine::limits::CallLimits;
 use std::sync::Arc;
 use std::time::Duration;
 use wasmtime::component::{Component, Linker};
@@ -17,6 +19,7 @@ pub struct Engine {
   wasmtime: wasmtime::Engine,
   cache: Arc<Cache>,
   tag_ttl: Duration,
+  call_limits: CallLimits,
 }
 
 impl Engine {
@@ -30,6 +33,7 @@ impl Engine {
       wasmtime,
       cache: Arc::new(cache),
       tag_ttl: settings.tag_ttl,
+      call_limits: settings.call_limits,
     })
   }
 
@@ -75,5 +79,10 @@ impl Engine {
   #[must_use]
   pub(crate) fn tag_ttl(&self) -> Duration {
     self.tag_ttl
+  }
+
+  #[must_use]
+  pub(crate) fn call_limits(&self) -> CallLimits {
+    self.call_limits
   }
 }

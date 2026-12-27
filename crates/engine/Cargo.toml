@@ -51,6 +51,7 @@ saphyr-parser.workspace = true
 miette.workspace = true
 thiserror.workspace = true
 indexmap.workspace = true
+humantime.workspace = true
 serde = { workspace = true, optional = true }
 dirs = { workspace = true, optional = true }
 dotenvy = { workspace = true, optional = true }
@@ -92,6 +93,10 @@ criterion.workspace = true
 [[bench]]
 name = "engine"
 harness = false
+required-features = ["runtime"]
+
+[[test]]
+name = "call_limits"
 required-features = ["runtime"]
 
 [[test]]

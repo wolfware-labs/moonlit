@@ -66,10 +66,12 @@ impl Plugin {
     let mut linker = engine.new_linker();
     host::link(&mut linker).map_err(|e| PluginError::Link(format!("{e:#}")))?;
 
-    let bindings = PluginHost::instantiate_async(&mut store, &component, &linker)
+    let limits = engine.call_limits();
+    let bindings = limits
+      .run(PluginHost::instantiate_async(&mut store, &component, &linker))
       .await
       .map_err(|e| PluginError::Instantiate(format!("{e:#}")))?;
 
-    Ok(PluginInstance::new(store, bindings))
+    Ok(PluginInstance::new(store, bindings, limits))
   }
 }
