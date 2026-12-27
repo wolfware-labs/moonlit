@@ -1,17 +1,18 @@
+#[path = "support/pipeline.rs"]
+mod pipeline;
 #[path = "support/within.rs"]
 mod within;
 
-use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
 use moonlit_engine::engine::config::EngineSettings;
 use moonlit_engine::engine::{CallLimits, Engine};
 use moonlit_engine::pipeline::config::Permissions;
-use moonlit_engine::pipeline::manifest::PipelineManifest;
 use moonlit_engine::pipeline::{Pipeline, PipelineOptions, PipelineSummary, event_channel};
 use moonlit_engine::plugin::host::{NullSink, ReleaseContext};
 use moonlit_engine::plugin::{Plugin, PluginError, PluginInstance, PluginInstanceConfig};
+use pipeline::{fixture_url, manifest, opts};
 use tokio_util::sync::CancellationToken;
 use within::within_limit;
 
@@ -39,14 +40,17 @@ fn engine(call_limits: CallLimits) -> Engine {
   .unwrap()
 }
 
-async fn instance(component: &[u8], call_limits: CallLimits) -> PluginInstance {
-  let config = PluginInstanceConfig {
+fn config() -> PluginInstanceConfig {
+  PluginInstanceConfig {
     working_directory: std::env::temp_dir(),
     permissions: Permissions::deny(),
     config_view: serde_json::json!({}),
     env_snapshot: vec![],
-  };
-  Plugin::instantiate(&engine(call_limits), component, config, Arc::new(NullSink))
+  }
+}
+
+async fn instance(component: &[u8], call_limits: CallLimits) -> PluginInstance {
+  Plugin::instantiate(&engine(call_limits), component, config(), Arc::new(NullSink))
     .await
     .unwrap()
 }
@@ -87,14 +91,8 @@ async fn a_component_that_computes_forever_as_it_starts_does_not_load() {
     "(core module $m (start $start) (func $start (drop (call $spin)))",
   ))
   .unwrap();
-  let config = PluginInstanceConfig {
-    working_directory: std::env::temp_dir(),
-    permissions: Permissions::deny(),
-    config_view: serde_json::json!({}),
-    env_snapshot: vec![],
-  };
   let engine = engine(SHORT_CPU);
-  let load = Plugin::instantiate(&engine, &component, config, Arc::new(NullSink));
+  let load = Plugin::instantiate(&engine, &component, config(), Arc::new(NullSink));
   let Err(PluginError::Instantiate(message)) = within_limit(load).await else {
     panic!("the start function never returns");
   };
@@ -124,22 +122,12 @@ async fn a_call_that_waits_forever_ends_at_the_elapsed_limit() {
 
 /// Runs steps `s1` and `s2` of one plugin, each given as its extra fields and its config.
 async fn run_steps(cpu: Duration, steps: [(&str, &str); 2]) -> Result<PipelineSummary, String> {
-  let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/test_plugin_spin.wasm");
   let [first, second] = steps.map(|(fields, work)| format!("      run: tp.spin\n{fields}      config: {work}\n"));
-  let manifest = PipelineManifest {
-    working_dir: std::env::temp_dir(),
-    file_name: "release.yml".to_string(),
-    content: format!(
-      "plugins:\n  - name: tp\n    url: file://{}\n    permissions:\n      network: [api.example.com]\nstages:\n  build:\n    - name: s1\n{first}    - name: s2\n{second}",
-      fixture.display()
-    ),
-  };
-  let options = PipelineOptions {
-    stages_filter: vec![],
-    cli_args: vec![],
-    step_timeout: None,
-    offline: true,
-  };
+  let manifest = manifest(&format!(
+    "plugins:\n  - name: tp\n    url: {}\n    permissions:\n      network: [api.example.com]\nstages:\n  build:\n    - name: s1\n{first}    - name: s2\n{second}",
+    fixture_url("test_plugin_spin.wasm")
+  ));
+  let options = PipelineOptions { offline: true, ..opts() };
   let engine = engine(CallLimits { cpu, elapsed: None });
   let (events, _unread) = event_channel();
   let cancel = CancellationToken::new();
