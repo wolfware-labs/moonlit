@@ -46,3 +46,29 @@ impl CallLimits {
     })
   }
 }
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn a_call_defaults_to_fifteen_minutes_of_cpu_time_and_no_elapsed_limit() {
+    assert_eq!(
+      CallLimits::default(),
+      CallLimits {
+        cpu: Duration::from_mins(15),
+        elapsed: None,
+      }
+    );
+  }
+
+  #[tokio::test]
+  async fn a_call_that_finishes_on_the_poll_that_reaches_the_cpu_limit_keeps_its_result() {
+    let limits = CallLimits {
+      cpu: Duration::ZERO,
+      elapsed: None,
+    };
+    let result = limits.run(std::future::ready(Ok(1))).await;
+    assert_eq!(result.unwrap(), 1);
+  }
+}
