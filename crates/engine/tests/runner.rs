@@ -1,3 +1,5 @@
+#[path = "support/drain.rs"]
+mod drain;
 #[path = "support/pipeline.rs"]
 mod pipeline;
 #[path = "support/within.rs"]
@@ -5,6 +7,7 @@ mod within;
 
 use std::time::Duration;
 
+use drain::drain;
 use moonlit_engine::engine::Engine;
 use moonlit_engine::engine::config::EngineSettings;
 use moonlit_engine::logging::LogLevel;
@@ -16,14 +19,6 @@ use pipeline::{fixture_url, manifest, opts};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use within::within_limit;
-
-fn drain(rx: &mut EventReceiver) -> Vec<PipelineEvent> {
-  let mut out = Vec::new();
-  while let Ok(ev) = rx.try_recv() {
-    out.push(ev);
-  }
-  out
-}
 
 async fn load_and_run(yaml: &str, o: PipelineOptions) -> (Result<PipelineSummary, PipelineError>, Vec<PipelineEvent>) {
   let eng = Engine::new(EngineSettings::default()).unwrap();

@@ -1,3 +1,5 @@
+#[path = "support/drain.rs"]
+mod drain;
 #[path = "support/pipeline.rs"]
 mod pipeline;
 #[path = "support/within.rs"]
@@ -5,9 +7,10 @@ mod within;
 
 use std::path::Path;
 
+use drain::drain;
 use moonlit_engine::engine::Engine;
 use moonlit_engine::engine::config::EngineSettings;
-use moonlit_engine::pipeline::{EventReceiver, Pipeline, PipelineError, PipelineEvent, PipelineOptions, event_channel};
+use moonlit_engine::pipeline::{Pipeline, PipelineError, PipelineEvent, PipelineOptions, event_channel};
 use pipeline::{fixture_url, manifest, opts};
 use tokio_util::sync::CancellationToken;
 use wiremock::matchers::{method, path};
@@ -22,14 +25,6 @@ fn engine(cache_dir: &Path) -> Engine {
     ..EngineSettings::default()
   })
   .unwrap()
-}
-
-fn drain(rx: &mut EventReceiver) -> Vec<PipelineEvent> {
-  let mut out = Vec::new();
-  while let Ok(event) = rx.try_recv() {
-    out.push(event);
-  }
-  out
 }
 
 fn conditional_yaml() -> String {
