@@ -1,14 +1,18 @@
 #[path = "support/within.rs"]
 mod within;
 
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
 use moonlit_engine::engine::config::EngineSettings;
 use moonlit_engine::engine::{CallLimits, Engine};
 use moonlit_engine::pipeline::config::Permissions;
+use moonlit_engine::pipeline::manifest::PipelineManifest;
+use moonlit_engine::pipeline::{Pipeline, PipelineOptions, PipelineSummary, event_channel};
 use moonlit_engine::plugin::host::{NullSink, ReleaseContext};
 use moonlit_engine::plugin::{Plugin, PluginError, PluginInstance, PluginInstanceConfig};
+use tokio_util::sync::CancellationToken;
 use within::within_limit;
 
 const FIXTURE: &[u8] = include_bytes!("fixtures/test_plugin.wasm");
@@ -19,6 +23,11 @@ const SHORT_CPU: CallLimits = CallLimits {
   cpu: Duration::from_millis(500),
   elapsed: None,
 };
+
+/// Work that takes every machine longer than [`SHORT_CPU`]: each round needs the result of the one before it.
+const LONG_WORK: &str = "{rounds: '1500000000'}";
+const LITTLE_WORK: &str = "{rounds: '1'}";
+const ENDLESS_WORK: &str = "{}";
 
 fn engine(call_limits: CallLimits) -> Engine {
   let cache = tempfile::tempdir().unwrap();
@@ -111,4 +120,54 @@ async fn a_call_that_waits_forever_ends_at_the_elapsed_limit() {
   let error = within_limit(plugin.execute("sleep", context(), &config)).await.unwrap_err();
   assert!(matches!(error, PluginError::Trap { .. }), "{error:?}");
   assert!(error.to_string().contains("it did not finish within 500ms"), "{error}");
+}
+
+/// Runs steps `s1` and `s2` of one plugin, each given as its extra fields and its config.
+async fn run_steps(cpu: Duration, steps: [(&str, &str); 2]) -> Result<PipelineSummary, String> {
+  let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/test_plugin_spin.wasm");
+  let [first, second] = steps.map(|(fields, work)| format!("      run: tp.spin\n{fields}      config: {work}\n"));
+  let manifest = PipelineManifest {
+    working_dir: std::env::temp_dir(),
+    file_name: "release.yml".to_string(),
+    content: format!(
+      "plugins:\n  - name: tp\n    url: file://{}\n    permissions:\n      network: [api.example.com]\nstages:\n  build:\n    - name: s1\n{first}    - name: s2\n{second}",
+      fixture.display()
+    ),
+  };
+  let options = PipelineOptions {
+    stages_filter: vec![],
+    cli_args: vec![],
+    step_timeout: None,
+    offline: true,
+  };
+  let engine = engine(CallLimits { cpu, elapsed: None });
+  let (events, _unread) = event_channel();
+  let cancel = CancellationToken::new();
+  let pipeline = Pipeline::load(&engine, &manifest, options, &events, &cancel)
+    .await
+    .map_err(|e| e.to_string())?;
+  within_limit(pipeline.run(events, cancel)).await.map_err(|e| e.to_string())
+}
+
+const RAISED: &str = "      cpuTimeLimit: 10m\n";
+
+#[tokio::test]
+async fn a_step_raises_the_cpu_time_limit_for_itself_alone() {
+  let steps = [(RAISED, LONG_WORK), ("", LONG_WORK)];
+  let error = run_steps(SHORT_CPU.cpu, steps).await.unwrap_err();
+  assert!(error.contains("it reached its CPU time limit of 500ms"), "{error}");
+
+  let steps = [(RAISED, LONG_WORK), ("", LITTLE_WORK)];
+  assert!(run_steps(SHORT_CPU.cpu, steps).await.unwrap().successful);
+}
+
+#[tokio::test]
+async fn a_plugin_that_reached_its_cpu_time_limit_is_not_used_again() {
+  let lowered = "      cpuTimeLimit: 100ms\n      continueOnError: true\n";
+  let steps = [(lowered, ENDLESS_WORK), ("", LITTLE_WORK)];
+  let error = run_steps(CallLimits::default().cpu, steps).await.unwrap_err();
+  assert_eq!(
+    error,
+    "pipeline execution failed: Plugin 'tp' unavailable after an earlier failure in this run."
+  );
 }

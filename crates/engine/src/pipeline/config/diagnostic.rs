@@ -198,6 +198,17 @@ impl ConfigDiagnostic {
   }
 
   #[must_use]
+  pub fn invalid_duration(source: &ConfigSource, field: &str, value: &str, span: Span) -> ConfigDiagnostic {
+    Self::make(
+      "moonlit::config::invalid_duration",
+      source,
+      format!("Invalid {field} value: {value}. Expected a duration above zero, such as '90s' or '10m'."),
+      Some(span),
+      "expected a duration",
+    )
+  }
+
+  #[must_use]
   pub fn invalid_url(source: &ConfigSource, value: &str, span: Span) -> ConfigDiagnostic {
     Self::make(
       "moonlit::config::invalid_url",
@@ -380,6 +391,7 @@ mod tests {
       (D::missing_run(&src, "s", span), "missing_run"),
       (D::invalid_filesystem(&src, "all", span), "invalid_filesystem"),
       (D::invalid_bool(&src, "continueOnError", "yes", span), "invalid_bool"),
+      (D::invalid_duration(&src, "cpuTimeLimit", "soon", span), "invalid_duration"),
       (D::invalid_url(&src, "x", span), "invalid_url"),
       (D::missing_url(&src, "tp", span), "missing_url"),
       (D::no_stages(&src), "no_stages"),

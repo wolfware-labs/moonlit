@@ -8,6 +8,7 @@ use crate::plugin::permissions::{DeclaredPermission, invalid_declaration, option
 use crate::plugin::wit::PluginHost;
 use crate::plugin::{PluginError, PluginMetadata};
 use std::path::PathBuf;
+use std::time::Duration;
 use wasmtime::Store;
 
 pub struct PluginInstance {
@@ -27,6 +28,11 @@ impl PluginInstance {
   #[must_use]
   pub fn new(store: Store<HostState>, bindings: PluginHost, limits: CallLimits) -> Self {
     Self { store, bindings, limits }
+  }
+
+  /// Sets how long each later call may compute.
+  pub fn set_cpu_time_limit(&mut self, limit: Duration) {
+    self.limits.cpu = limit;
   }
 
   pub fn set_declared(&mut self, declared: Vec<DeclaredPermission>) {
