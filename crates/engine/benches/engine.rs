@@ -172,7 +172,10 @@ fn pdk_http_post(c: &mut Criterion) {
     working_directory: "/work".to_string(),
     step_name: "post".to_string(),
   };
-  for (name, size) in [("pdk_http_post_4_kib", 4096), ("pdk_http_post_8_mib", 8 * 1024 * 1024)] {
+  for (name, size, timeout_ms) in [
+    ("pdk_http_post_4_kib", 4096, None),
+    ("pdk_http_post_8_mib", 8 * 1024 * 1024, Some(60_000)),
+  ] {
     let server = rt.block_on(async {
       let server = MockServer::builder().disable_request_recording().start().await;
       Mock::given(method("POST"))
@@ -182,7 +185,10 @@ fn pdk_http_post(c: &mut Criterion) {
         .await;
       server
     });
-    let config = serde_json::json!({ "url": format!("{}/upload", server.uri()), "size": size });
+    let mut config = serde_json::json!({ "url": format!("{}/upload", server.uri()), "size": size });
+    if let Some(ms) = timeout_ms {
+      config["timeoutMs"] = serde_json::json!(ms);
+    }
     c.bench_function(name, |b| {
       b.iter_batched(
         || context.clone(),

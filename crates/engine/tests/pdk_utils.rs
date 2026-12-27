@@ -69,6 +69,7 @@ enum Upload {
   Unread,
   ReadLater,
   CutAnswer,
+  StallAnswer,
 }
 
 async fn answers_early(upload: Upload) -> String {
@@ -93,8 +94,11 @@ async fn answers_early(upload: Upload) -> String {
           Upload::CutAnswer => {
             let _ = stream.write_all(&[HEAD, b"too"].concat()).await;
           }
-          Upload::ReadLater => {
+          Upload::ReadLater | Upload::StallAnswer => {
             let _ = stream.write_all(HEAD).await;
+            if matches!(upload, Upload::StallAnswer) {
+              std::future::pending::<()>().await;
+            }
             tokio::time::sleep(Duration::from_millis(300)).await;
             while let Ok(Ok(1..)) = tokio::time::timeout(Duration::from_millis(500), stream.read(&mut request)).await {}
             let _ = stream.write_all(b"too large").await;
@@ -263,6 +267,18 @@ async fn the_timeout_covers_the_upload() {
   assert!(!result.successful, "{result:?}");
   let message = result.error_message.unwrap();
   assert!(message.contains("ConnectionReadTimeout"), "{message}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_timeout_covers_a_stalled_response_body() {
+  let url = answers_early(Upload::StallAnswer).await;
+  let mut plugin = instance(cfg(perms(vec!["127.0.0.1"], vec![]), vec![])).await;
+  let config = serde_json::json!({ "url": url, "size": 0, "timeoutMs": 5000 });
+  let result = post(&mut plugin, &config).await;
+  assert!(!result.successful, "{result:?}");
+  let message = result.error_message.unwrap();
+  assert!(message.starts_with("body read:"), "{message}");
+  assert!(message.contains("connection read timeout"), "{message}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

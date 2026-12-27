@@ -132,6 +132,9 @@ fn http_send_impl(req: &HttpRequestData) -> Result<HttpResponseData, String> {
     opts
       .set_first_byte_timeout(Some(ns))
       .map_err(|()| "set_first_byte_timeout".to_string())?;
+    opts
+      .set_between_bytes_timeout(Some(ns))
+      .map_err(|()| "set_between_bytes_timeout".to_string())?;
     Some(opts)
   } else {
     None
