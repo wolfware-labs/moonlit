@@ -39,8 +39,7 @@ fn plugin_world_constant_matches_the_shipped_wit() {
     name.version.as_ref().expect("the WIT package declares a version")
   );
   assert_eq!(
-    moonlit_engine::plugin::publish::PLUGIN_WORLD,
-    expected,
+    PLUGIN_WORLD, expected,
     "PLUGIN_WORLD must name the WIT this engine ships. A new contract version moves this constant, gets its record in \
      tests/fixtures/contracts, and must be accepted by the registry in the same window."
   );
@@ -164,7 +163,7 @@ fn world_imports_the_five_wasi_0_2_3_interfaces() {
 
 #[test]
 fn plugin_world_is_0_4_0() {
-  assert_eq!(moonlit_engine::plugin::publish::PLUGIN_WORLD, "moonlit:plugin@0.4.0");
+  assert_eq!(PLUGIN_WORLD, "moonlit:plugin@0.4.0");
 }
 
 /// The engine binds `plugin-host`, so an interface that only `plugin` imports would load no plugin that uses it.
