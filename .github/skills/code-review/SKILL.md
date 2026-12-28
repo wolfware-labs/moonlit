@@ -46,8 +46,9 @@ package against the identifier used in published plugin metadata.
 
 The header of `crates/pdk/wit/moonlit-plugin.wit` says which contract versions the CLI
 loads and what a patch version may change. The test checks both against the WIT recorded
-per version in `crates/engine/tests/fixtures/contracts/`. It cannot see a new meaning for
-an existing item, so flag one that keeps the minor version.
+per version in `crates/engine/tests/fixtures/contracts/`. It takes those files and the
+WASI files in `crates/pdk/wit/deps/` as correct, so flag an edit to either. It cannot see
+a new meaning for an existing item, so flag one that keeps the minor version.
 
 If a PR changes the WIT package version, `PLUGIN_WORLD` in
 `crates/engine/src/plugin/world.rs` must move with it, a patch version adds its record,

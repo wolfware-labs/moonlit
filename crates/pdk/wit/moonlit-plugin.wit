@@ -11,9 +11,9 @@
 // field or case added to an existing type, a new export, another version of a
 // WASI package, or a new meaning for an existing item. A released version
 // never changes. `crates/engine/tests/wit_contract.rs` checks this rule against
-// the copy of each version in `crates/engine/tests/fixtures/contracts`. It does
-// not see a new meaning for an existing item, or an edit to one of those copies
-// or to the WASI files in `deps`.
+// the copy of each version in `crates/engine/tests/fixtures/contracts`. It takes
+// those copies and the WASI files in `deps` as correct, and cannot see a new
+// meaning for an existing item.
 // Every new contract version raises the minor version of `moonlit-pdk`, so a
 // patch update of the kit never moves a plugin to a contract its users' CLI
 // does not support.
