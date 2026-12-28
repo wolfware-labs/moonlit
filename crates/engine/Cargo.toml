@@ -51,6 +51,7 @@ saphyr-parser.workspace = true
 miette.workspace = true
 thiserror.workspace = true
 indexmap.workspace = true
+humantime.workspace = true
 serde = { workspace = true, optional = true }
 dirs = { workspace = true, optional = true }
 dotenvy = { workspace = true, optional = true }
@@ -86,7 +87,7 @@ tokio = { workspace = true, features = ["test-util"] }
 wit-parser.workspace = true
 wiremock.workspace = true
 flate2.workspace = true
-wat = "1.259"
+wat.workspace = true
 criterion.workspace = true
 
 [[bench]]
@@ -97,6 +98,10 @@ required-features = ["runtime"]
 [[bench]]
 name = "engine"
 harness = false
+required-features = ["runtime"]
+
+[[test]]
+name = "call_limits"
 required-features = ["runtime"]
 
 [[test]]

@@ -82,6 +82,7 @@ pub struct FlatStep {
   pub condition: Option<String>,
   pub halt_if: Option<String>,
   pub continue_on_error: bool,
+  pub cpu_time_limit: Duration,
   pub config: ConfigMap,
 }
 

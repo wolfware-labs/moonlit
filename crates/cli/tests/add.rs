@@ -302,6 +302,23 @@ fn add_component_without_the_plugin_contract_fails_with_the_contract_message() {
 }
 
 #[test]
+fn add_of_a_plugin_that_computes_forever_fails_with_the_plugins_name() {
+  let project = Project::new(RELEASE);
+  let path = project.dir.path().join("spins.wasm");
+  let component = wat::parse_bytes(&fixture_bytes("spins_everywhere.wat")).unwrap().into_owned();
+  fs::write(&path, component).unwrap();
+  let url = format!("file://{}", path.display());
+
+  project
+    .add(&[&url, "--yes"])
+    .code(3)
+    .stderr(contains(format!("cannot load '{url}': ")))
+    .stderr(contains("it did not finish within 5s"));
+
+  assert_eq!(project.release(), RELEASE);
+}
+
+#[test]
 fn add_into_a_release_file_without_stages_writes_the_plugin() {
   let project = Project::new("name: demo\n");
   let url = fixture_url("test_plugin.wasm");

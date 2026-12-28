@@ -168,6 +168,7 @@ impl Pipeline {
       .plugins
       .get_mut(&step.plugin)
       .expect("load resolves every plugin a step runs");
+    instance.set_cpu_time_limit(step.cpu_time_limit);
     let middleware = async {
       events.room().await;
       instance.execute(&step.middleware, context, config).await

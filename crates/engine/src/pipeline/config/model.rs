@@ -1,5 +1,6 @@
 use crate::pipeline::config::span::{Span, Spanned};
 use indexmap::IndexMap;
+use std::time::Duration;
 
 pub type ConfigMap = IndexMap<String, Spanned<ConfigValue>>;
 
@@ -60,6 +61,7 @@ pub struct Step {
   pub condition: Option<String>,
   pub halt_if: Option<String>,
   pub continue_on_error: bool,
+  pub cpu_time_limit: Option<Duration>,
   pub config: ConfigMap,
 }
 

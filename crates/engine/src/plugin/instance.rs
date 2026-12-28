@@ -1,3 +1,4 @@
+use crate::engine::CallLimits;
 use crate::pipeline::config::Permissions;
 use crate::plugin::host::ReleaseContext;
 use crate::plugin::host::state::Denial;
@@ -7,11 +8,13 @@ use crate::plugin::permissions::{DeclaredPermission, invalid_declaration, option
 use crate::plugin::wit::PluginHost;
 use crate::plugin::{PluginError, PluginMetadata};
 use std::path::PathBuf;
+use std::time::Duration;
 use wasmtime::Store;
 
 pub struct PluginInstance {
   store: Store<HostState>,
   bindings: PluginHost,
+  limits: CallLimits,
 }
 
 pub struct PluginInstanceConfig {
@@ -23,8 +26,13 @@ pub struct PluginInstanceConfig {
 
 impl PluginInstance {
   #[must_use]
-  pub fn new(store: Store<HostState>, bindings: PluginHost) -> Self {
-    Self { store, bindings }
+  pub fn new(store: Store<HostState>, bindings: PluginHost, limits: CallLimits) -> Self {
+    Self { store, bindings, limits }
+  }
+
+  /// Sets how long each later call may compute.
+  pub fn set_cpu_time_limit(&mut self, limit: Duration) {
+    self.limits.cpu = limit;
   }
 
   pub fn set_declared(&mut self, declared: Vec<DeclaredPermission>) {
@@ -37,7 +45,7 @@ impl PluginInstance {
   }
 
   pub async fn describe(&mut self) -> Result<PluginMetadata, PluginError> {
-    let meta: PluginMetadata = match self.bindings.call_describe(&mut self.store).await {
+    let meta: PluginMetadata = match self.limits.run(self.bindings.call_describe(&mut self.store)).await {
       Ok(meta) => meta.into(),
       Err(e) => {
         return Err(PluginError::Trap {
@@ -56,7 +64,7 @@ impl PluginInstance {
     self.store.data_mut().set_step("init");
     let _ = self.store.data().take_denials();
     let json = plugin_config.to_string();
-    let result = match self.bindings.call_init(&mut self.store, &json).await {
+    let result = match self.limits.run(self.bindings.call_init(&mut self.store, &json)).await {
       Ok(Ok(())) => Ok(()),
       Ok(Err(msg)) => Err(msg),
       Err(trap) => Err(format!("plugin trapped during init: {trap:?}")),
@@ -75,8 +83,8 @@ impl PluginInstance {
     let _ = self.store.data().take_denials();
     let json = config.to_string();
     let result = match self
-      .bindings
-      .call_execute(&mut self.store, middleware, &ctx.into(), &json)
+      .limits
+      .run(self.bindings.call_execute(&mut self.store, middleware, &ctx.into(), &json))
       .await
     {
       Ok(raw) => raw.into(),
@@ -91,7 +99,7 @@ impl PluginInstance {
 
   pub async fn list_middlewares(&mut self) -> Result<Vec<MiddlewareInfo>, PluginError> {
     let _ = self.store.data().take_denials();
-    let result = self.bindings.call_list_middlewares(&mut self.store).await;
+    let result = self.limits.run(self.bindings.call_list_middlewares(&mut self.store)).await;
     let (hard, soft) = self.denied();
     settle_call(result.map_err(|e| format!("{e:?}")), hard, &soft)
       .map(|list| list.into_iter().map(std::convert::Into::into).collect())
