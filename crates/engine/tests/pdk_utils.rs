@@ -8,7 +8,7 @@ use moonlit_engine::plugin::host::{NullSink, ReleaseContext};
 use moonlit_engine::plugin::middleware::MiddlewareResult;
 use moonlit_engine::plugin::{Plugin, PluginInstance, PluginInstanceConfig};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use wiremock::matchers::{any, body_bytes, header, method, path};
+use wiremock::matchers::{body_bytes, header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const FIXTURE: &[u8] = include_bytes!("fixtures/pdk_sample.wasm");
@@ -235,7 +235,7 @@ async fn a_body_of_any_size_is_delivered() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_large_body_to_a_denied_host_reports_the_denial() {
   let server = MockServer::start().await;
-  Mock::given(any())
+  Mock::given(path("/upload"))
     .respond_with(ResponseTemplate::new(201))
     .expect(0)
     .mount(&server)
