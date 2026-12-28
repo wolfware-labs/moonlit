@@ -216,7 +216,7 @@ mod tests {
     let bytes = pattern(3 * CHUNK);
     let unsent = buffer_body(FakeBody(&host), &bytes).unwrap().expect("the host is full");
     let unfinished = send_rest(unsent, |body| {
-      body.0.check_fails.replace(Some(WriteError::Closed));
+      assert!(body.0.check_fails.replace(Some(WriteError::Closed)).is_none());
       true
     });
     assert!(unfinished.unwrap().is_some());
