@@ -709,7 +709,7 @@ async fn doctor_reports_a_move_target_that_is_still_incompatible() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn doctor_exits_3_when_the_registry_goes_away_after_the_plugin_was_cached() {
-  let server = MockServer::builder().start().await;
+  let server = MockServer::start().await;
   mount(&server, &["query versions("], json!({ "package": { "versions": [] } })).await;
   let wasm = fixture_bytes("test_plugin_v0_3.wasm");
   oci_mock::serve_plugin(&server, "acme/test-plugin", "0.3.0", &wasm, OLD_WORLD).await;
