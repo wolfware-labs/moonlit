@@ -48,7 +48,6 @@ struct RefRecord {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CleanStats {
   pub plugins: usize,
-  pub blobs: usize,
   pub refs: usize,
   pub bytes: u64,
 }
@@ -90,20 +89,6 @@ impl Cache {
   #[must_use]
   pub fn has_plugin(&self, key: &str) -> bool {
     self.plugin_wasm(key).is_file()
-  }
-
-  #[must_use]
-  pub fn blob_path(&self, digest: &str) -> PathBuf {
-    let (algo, hex) = digest.split_once(':').unwrap_or(("sha256", digest));
-    self.root.join("oci").join(algo).join(hex)
-  }
-
-  pub fn write_blob(&self, digest: &str, bytes: &[u8]) -> std::io::Result<()> {
-    let path = self.blob_path(digest);
-    if path.is_file() {
-      return Ok(());
-    }
-    write_atomic(&path, bytes)
   }
 
   pub fn store_plugin(&self, key: &str, meta: &PluginMeta, bytes: &[u8]) -> std::io::Result<PathBuf> {
@@ -163,16 +148,16 @@ impl Cache {
 
   pub fn clean(&self) -> std::io::Result<CleanStats> {
     let plugins_dir = self.root.join("plugins");
-    let oci_dir = self.root.join("oci");
     let refs_dir = self.root.join("refs");
+    // Earlier releases kept a second copy of each OCI plugin here.
+    let old_layers_dir = self.root.join("oci");
 
     let stats = CleanStats {
       plugins: count_immediate_dirs(&plugins_dir),
-      blobs: count_files_recursive(&oci_dir),
-      refs: count_files_recursive(&refs_dir),
-      bytes: dir_size(&plugins_dir) + dir_size(&oci_dir) + dir_size(&refs_dir),
+      refs: count_files(&refs_dir),
+      bytes: dir_size(&plugins_dir) + dir_size(&refs_dir) + dir_size(&old_layers_dir),
     };
-    for dir in [&plugins_dir, &oci_dir, &refs_dir] {
+    for dir in [&plugins_dir, &refs_dir, &old_layers_dir] {
       if dir.exists() {
         std::fs::remove_dir_all(dir)?;
       }
@@ -224,19 +209,8 @@ fn count_immediate_dirs(dir: &Path) -> usize {
 }
 
 #[must_use]
-fn count_files_recursive(dir: &Path) -> usize {
-  let mut n = 0;
-  if let Ok(entries) = std::fs::read_dir(dir) {
-    for e in entries.flatten() {
-      let p = e.path();
-      if p.is_dir() {
-        n += count_files_recursive(&p);
-      } else {
-        n += 1;
-      }
-    }
-  }
-  n
+fn count_files(dir: &Path) -> usize {
+  std::fs::read_dir(dir).map_or(0, |it| it.flatten().filter(|e| e.path().is_file()).count())
 }
 
 #[cfg(test)]
@@ -267,12 +241,6 @@ mod tests {
   }
 
   #[test]
-  fn blob_path_splits_digest_algo_and_hex() {
-    let (cache, _d) = cache_with_clock(Arc::new(AtomicU64::new(0)));
-    assert!(cache.blob_path("sha256:deadbeef").ends_with("oci/sha256/deadbeef"));
-  }
-
-  #[test]
   fn store_and_read_plugin_round_trips_bytes_and_meta() {
     let (cache, _d) = cache_with_clock(Arc::new(AtomicU64::new(1000)));
     let meta = PluginMeta {
@@ -290,13 +258,6 @@ mod tests {
     let read = cache.read_meta("k").unwrap();
     assert_eq!(read.digest.as_deref(), Some("sha256:m"));
     assert_eq!(read.middlewares, Some(vec!["build".to_string()]));
-  }
-
-  #[test]
-  fn write_blob_writes_content_addressed_file() {
-    let (cache, _d) = cache_with_clock(Arc::new(AtomicU64::new(0)));
-    cache.write_blob("sha256:abcd", &[9, 9]).unwrap();
-    assert_eq!(std::fs::read(cache.blob_path("sha256:abcd")).unwrap(), vec![9, 9]);
   }
 
   #[test]
@@ -376,14 +337,22 @@ mod tests {
       middlewares: None,
     };
     cache.store_plugin("sha256-x", &meta, b"xyz").unwrap();
-    cache.write_blob("sha256:layer", b"\0asm").unwrap();
     cache.write_ref("reg/x:1", "sha256:d").unwrap();
+    let old_layer = dir.path().join("oci/sha256/abc");
+    std::fs::create_dir_all(old_layer.parent().unwrap()).unwrap();
+    std::fs::write(&old_layer, b"\0asm").unwrap();
+    let files = [
+      cache.plugin_wasm("sha256-x"),
+      cache.plugin_dir("sha256-x").join("meta.json"),
+      cache.ref_path("reg/x:1"),
+      old_layer,
+    ];
+    let bytes: u64 = files.iter().map(|f| std::fs::metadata(f).unwrap().len()).sum();
 
     let stats = cache.clean().unwrap();
     assert_eq!(stats.plugins, 1);
     assert_eq!(stats.refs, 1);
-    assert!(stats.blobs >= 1);
-    assert!(stats.bytes > 0);
+    assert_eq!(stats.bytes, bytes);
     assert!(cache.list().is_empty());
     assert!(!dir.path().join("plugins").exists());
     assert!(!dir.path().join("oci").exists());
@@ -396,7 +365,6 @@ mod tests {
     let cache = Cache::with_root_and_clock(dir.path().to_path_buf(), Box::new(TestClock));
     let stats = cache.clean().unwrap();
     assert_eq!(stats.plugins, 0);
-    assert_eq!(stats.blobs, 0);
     assert_eq!(stats.refs, 0);
     assert_eq!(stats.bytes, 0);
   }
@@ -423,15 +391,6 @@ mod tests {
       .filter(|e| e.path().extension().is_some_and(|x| x == "tmp"))
       .collect();
     assert!(leftovers.is_empty(), "leaked temp files: {leftovers:?}");
-  }
-
-  #[test]
-  fn write_blob_keeps_an_existing_blob() {
-    let dir = tempfile::tempdir().unwrap();
-    let cache = Cache::with_root_and_clock(dir.path().to_path_buf(), Box::new(SystemClock));
-    cache.write_blob("sha256:abc", b"first").unwrap();
-    cache.write_blob("sha256:abc", b"second").unwrap();
-    assert_eq!(std::fs::read(cache.blob_path("sha256:abc")).unwrap(), b"first");
   }
 
   #[test]

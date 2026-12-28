@@ -6,8 +6,8 @@ use std::process::ExitCode;
 use std::time::Duration;
 use tokio::runtime::Runtime;
 
-/// How long the process waits for what still runs once its command is done. A plugin that never yields holds its thread
-/// for good. Zero would be too short: dropping the other tasks is what ends the programs that plugins started.
+/// How long the process waits for what still runs once its command is done. A plugin that is being compiled cannot be
+/// stopped. Zero would be too short: dropping the other tasks is what ends the programs that plugins started.
 const SHUTDOWN_LIMIT: Duration = Duration::from_secs(2);
 
 fn main() -> ExitCode {

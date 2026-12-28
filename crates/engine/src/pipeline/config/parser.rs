@@ -5,6 +5,7 @@ use crate::pipeline::config::span::{Span, Spanned};
 use crate::pipeline::config::tree::{Node, NodeValue};
 use crate::pipeline::config::{ConfigDiagnostic, ConfigMap, FilesystemAccess, Permissions, PipelineConfig, tree};
 use indexmap::IndexMap;
+use std::time::Duration;
 
 pub fn parse_config(yaml: &str, source_name: &str) -> Result<PipelineConfig, ConfigDiagnostic> {
   let config = parse_config_unvalidated(yaml, source_name)?;
@@ -230,6 +231,7 @@ fn convert_step(node: &Node, src: &ConfigSource) -> Result<Step, ConfigDiagnosti
   let mut condition = None;
   let mut halt_if = None;
   let mut continue_on_error = false;
+  let mut cpu_time_limit = None;
   let mut config = ConfigMap::new();
 
   for field in fields(node, "a step", src)? {
@@ -239,6 +241,7 @@ fn convert_step(node: &Node, src: &ConfigSource) -> Result<Step, ConfigDiagnosti
       "condition" => condition = Some(field.text("an expression", src)?.to_owned()),
       "haltIf" => halt_if = Some(field.text("an expression", src)?.to_owned()),
       "continueOnError" => continue_on_error = parse_bool(&field, src)?,
+      "cpuTimeLimit" => cpu_time_limit = Some(parse_duration(&field, src)?),
       "config" => config = field.config_map(src)?,
       other => return Err(ConfigDiagnostic::unknown_key(src, other, "step", field.key_span)),
     }
@@ -253,6 +256,7 @@ fn convert_step(node: &Node, src: &ConfigSource) -> Result<Step, ConfigDiagnosti
     condition,
     halt_if,
     continue_on_error,
+    cpu_time_limit,
     config,
   })
 }
@@ -277,6 +281,14 @@ fn parse_bool(field: &Field, src: &ConfigSource) -> Result<bool, ConfigDiagnosti
     "true" => Ok(true),
     "false" => Ok(false),
     _ => Err(ConfigDiagnostic::invalid_bool(src, field.key, raw, field.value.span)),
+  }
+}
+
+fn parse_duration(field: &Field, src: &ConfigSource) -> Result<Duration, ConfigDiagnostic> {
+  let raw = field.text("a duration", src)?;
+  match humantime::parse_duration(raw) {
+    Ok(duration) if !duration.is_zero() => Ok(duration),
+    _ => Err(ConfigDiagnostic::invalid_duration(src, field.key, raw, field.value.span)),
   }
 }
 
@@ -1016,6 +1028,31 @@ mod tests {
     );
     assert_eq!(underlined(&yaml, &diagnostic), "maybe");
     assert_eq!(label(&diagnostic), "expected 'true' or 'false'");
+  }
+
+  #[test]
+  fn a_step_reads_its_cpu_time_limit() {
+    let limit = |raw: &str| {
+      let config = parse(&step_yaml(&format!("      cpuTimeLimit: {raw}\n")));
+      config.stages.value[0].steps[0].cpu_time_limit
+    };
+    assert_eq!(limit("20m"), Some(Duration::from_mins(20)));
+    assert_eq!(limit("'1h 30m'"), Some(Duration::from_mins(90)));
+    assert_eq!(limit("250ms"), Some(Duration::from_millis(250)));
+    assert_eq!(parse(&step_yaml("")).stages.value[0].steps[0].cpu_time_limit, None);
+  }
+
+  #[test]
+  fn a_cpu_time_limit_that_is_no_positive_duration_is_rejected() {
+    for raw in ["soon", "10", "0s", "-5m", "99999999999999999999s", "9999999999999999y"] {
+      let yaml = step_yaml(&format!("      cpuTimeLimit: {raw}\n"));
+      let diagnostic = error(&yaml);
+      assert_eq!(
+        diagnostic.message(),
+        format!("Invalid cpuTimeLimit value: {raw}. Expected a duration above zero, such as '90s' or '10m'.")
+      );
+      assert_eq!(underlined(&yaml, &diagnostic), raw);
+    }
   }
 
   #[test]

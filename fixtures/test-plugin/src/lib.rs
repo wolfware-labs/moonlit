@@ -52,7 +52,7 @@ impl Guest for Component {
     fn init(plugin_config: String) -> Result<(), String> {
         #[cfg(feature = "log-lines")]
         log_lines(&plugin_config);
-        #[cfg(feature = "spin-on-init")]
+        #[cfg(feature = "spin")]
         if json_field(&plugin_config, "spinOnInit").is_some() {
             host::log(LogLevel::Info, "spinning");
             loop {
@@ -113,6 +113,12 @@ impl Guest for Component {
         let middlewares = {
             let mut all = middlewares;
             all.push(mw("log-lines", "logs config logLines lines", None, None));
+            all
+        };
+        #[cfg(feature = "spin")]
+        let middlewares = {
+            let mut all = middlewares;
+            all.push(mw("spin", "computes for config rounds", None, None));
             all
         };
         #[cfg(feature = "fs-probe")]
@@ -297,6 +303,25 @@ impl Guest for Component {
             #[cfg(feature = "log-lines")]
             "log-lines" => {
                 log_lines(&config);
+                MiddlewareResult {
+                    successful: true,
+                    error_message: None,
+                    warnings: vec![],
+                    output: vec![],
+                }
+            }
+            #[cfg(feature = "spin")]
+            "spin" => {
+                let rounds = json_field(&config, "rounds")
+                    .and_then(|s| s.parse().ok())
+                    .unwrap_or(u64::MAX);
+                let mut value = 1_u64;
+                for _ in 0..rounds {
+                    value ^= value << 13;
+                    value ^= value >> 7;
+                    value ^= value << 17;
+                }
+                std::hint::black_box(value);
                 MiddlewareResult {
                     successful: true,
                     error_message: None,

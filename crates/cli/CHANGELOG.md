@@ -2,6 +2,16 @@
 
 All notable changes to the Moonlit CLI are documented here.
 
+## [6.1.0](https://github.com/wolfware-labs/moonlit/compare/moonlit-v6.0.2...moonlit-v6.1.0) (2026-12-28)
+
+### Features
+
+* **engine:** limit how long a plugin call may compute ([#122](https://github.com/wolfware-labs/moonlit/issues/122)) ([18297ff](https://github.com/wolfware-labs/moonlit/commit/18297ffbdd83d073f8282e1a3214fd3078cb64e4))
+
+### Changes
+
+* **engine:** remove the OCI blob store that nothing reads ([#124](https://github.com/wolfware-labs/moonlit/issues/124)) ([9961481](https://github.com/wolfware-labs/moonlit/commit/9961481d7b34319c14de0921b82714eab22350ad)), closes [#113](https://github.com/wolfware-labs/moonlit/issues/113)
+
 ## [6.0.2](https://github.com/wolfware-labs/moonlit/compare/moonlit-v6.0.1...moonlit-v6.0.2) (2026-12-27)
 
 ### Bug Fixes

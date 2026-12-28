@@ -2,10 +2,13 @@
 
 pub mod config;
 pub mod error;
+mod limits;
+mod ticker;
 
 use crate::cache::{Cache, SystemClock};
 use crate::engine::config::EngineSettings;
 use crate::engine::error::EngineError;
+pub use crate::engine::limits::CallLimits;
 use std::sync::Arc;
 use std::time::Duration;
 use wasmtime::component::{Component, Linker};
@@ -16,6 +19,7 @@ pub struct Engine {
   wasmtime: wasmtime::Engine,
   cache: Arc<Cache>,
   tag_ttl: Duration,
+  call_limits: CallLimits,
 }
 
 impl Engine {
@@ -29,6 +33,7 @@ impl Engine {
       wasmtime,
       cache: Arc::new(cache),
       tag_ttl: settings.tag_ttl,
+      call_limits: settings.call_limits,
     })
   }
 
@@ -41,13 +46,20 @@ impl Engine {
     #[allow(deprecated)]
     config.async_support(true);
     config.wasm_component_model(true);
+    config.epoch_interruption(true);
     config.wasm_component_model_async(false);
-    Ok(wasmtime::Engine::new(&config).map_err(anyhow::Error::from)?)
+    let engine = wasmtime::Engine::new(&config).map_err(anyhow::Error::from)?;
+    ticker::start(&engine).map_err(anyhow::Error::from)?;
+    Ok(engine)
   }
 
+  /// A store whose component gives its thread back at every tick, however long it computes.
   #[must_use]
   pub fn build_store<T>(&self, data: T) -> Store<T> {
-    Store::new(&self.wasmtime, data)
+    let mut store = Store::new(&self.wasmtime, data);
+    store.set_epoch_deadline(1);
+    store.epoch_deadline_async_yield_and_update(1);
+    store
   }
 
   pub fn load_component(&self, component_bytes: &[u8]) -> Result<Component, EngineError> {
@@ -67,5 +79,10 @@ impl Engine {
   #[must_use]
   pub(crate) fn tag_ttl(&self) -> Duration {
     self.tag_ttl
+  }
+
+  #[must_use]
+  pub(crate) fn call_limits(&self) -> CallLimits {
+    self.call_limits
   }
 }

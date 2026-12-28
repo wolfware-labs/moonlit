@@ -4,7 +4,7 @@ members = ["crates/*"]
 exclude = ["fixtures/test-plugin", "fixtures/pdk-sample"]
 
 [workspace.package]
-version = "6.0.2"
+version = "6.1.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 authors = ["Wolfware LLC"]
@@ -61,6 +61,7 @@ comfy-table = "8"
 console = "0.16"
 serde_yaml_ng = "0.10"
 humantime = "2"
+wat = "1.259"
 assert_cmd = "2"
 cliclack = "0.5"
 syn = "3"

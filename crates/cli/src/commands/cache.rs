@@ -76,8 +76,8 @@ fn clean(cache: &Cache) -> i32 {
   match cache.clean() {
     Ok(stats) => {
       println!(
-        "Removed {} plugins, {} blobs, {} refs; freed {} bytes.",
-        stats.plugins, stats.blobs, stats.refs, stats.bytes
+        "Removed {} plugins, {} refs; freed {} bytes.",
+        stats.plugins, stats.refs, stats.bytes
       );
       0
     }
