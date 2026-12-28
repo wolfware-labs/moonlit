@@ -22,5 +22,5 @@ fn clean_reports_removed_counts() {
     .args(["cache", "clean"])
     .assert()
     .success()
-    .stdout(contains("Removed 0 plugins"));
+    .stdout(contains("Removed 0 plugins, 0 refs; freed 0 bytes."));
 }
