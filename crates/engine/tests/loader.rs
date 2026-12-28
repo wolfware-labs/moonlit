@@ -1,38 +1,17 @@
-use std::path::Path;
+#[path = "support/pipeline.rs"]
+mod pipeline;
 
 use moonlit_engine::engine::Engine;
 use moonlit_engine::engine::config::EngineSettings;
-use moonlit_engine::pipeline::manifest::PipelineManifest;
-use moonlit_engine::pipeline::{Pipeline, PipelineError, PipelineEvent, PipelineOptions, event_channel};
+use moonlit_engine::pipeline::{Pipeline, PipelineError, PipelineEvent, event_channel};
 use moonlit_engine::plugin::publish::PLUGIN_WORLD;
+use pipeline::{fixture, fixture_url, manifest, opts};
 use tokio_util::sync::CancellationToken;
-
-fn fixture_url() -> String {
-  let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/test_plugin.wasm");
-  format!("file://{}", p.display())
-}
-
-fn manifest(yaml: &str) -> PipelineManifest {
-  PipelineManifest {
-    working_dir: std::env::temp_dir(),
-    file_name: "release.yml".to_string(),
-    content: yaml.to_string(),
-  }
-}
-
-fn opts() -> PipelineOptions {
-  PipelineOptions {
-    stages_filter: vec![],
-    cli_args: vec![],
-    step_timeout: None,
-    offline: false,
-  }
-}
 
 fn one_plugin_yaml(run: &str) -> String {
   format!(
     "name: demo\nplugins:\n  - name: tp\n    url: {}\n    permissions:\n      network: [api.example.com]\nstages:\n  build:\n    - name: s1\n      run: {}\n",
-    fixture_url(),
+    fixture_url("test_plugin.wasm"),
     run
   )
 }
@@ -144,7 +123,7 @@ async fn init_domain_error_is_exit_3_plugin_load() {
   let (tx, _rx) = event_channel();
   let yaml = format!(
     "name: d\nplugins:\n  - name: tp\n    url: {}\n    permissions:\n      network: [api.example.com]\n    config:\n      failInit: 'true'\nstages:\n  b:\n    - name: s\n      run: tp.log-and-output\n",
-    fixture_url()
+    fixture_url("test_plugin.wasm")
   );
   let Err(err) = Pipeline::load(&eng, &manifest(&yaml), opts(), &tx, &CancellationToken::new()).await else {
     panic!("must fail");
@@ -175,7 +154,7 @@ fn two_plugin_yaml(url_a: &str, url_b: &str) -> String {
 async fn loads_multiple_plugins_concurrently() {
   let eng = Engine::new(EngineSettings::default()).unwrap();
   let (tx, _rx) = event_channel();
-  let url = fixture_url();
+  let url = fixture_url("test_plugin.wasm");
   let pipeline = Pipeline::load(
     &eng,
     &manifest(&two_plugin_yaml(&url, &url)),
@@ -207,7 +186,7 @@ async fn new_fixture_middlewares_are_registered() {
 async fn first_failure_aborts_without_panicking() {
   let eng = Engine::new(EngineSettings::default()).unwrap();
   let (tx, _rx) = event_channel();
-  let good = fixture_url();
+  let good = fixture_url("test_plugin.wasm");
   let Err(err) = Pipeline::load(
     &eng,
     &manifest(&two_plugin_yaml(&good, "file:///no/such.wasm")),
@@ -233,7 +212,7 @@ async fn middleware_validation_covers_stages_excluded_by_the_filter() {
   o.stages_filter = vec!["build".to_string()];
   let yaml = format!(
     "name: d\nplugins:\n  - name: tp\n    url: {url}\n    permissions:\n      network: [api.example.com]\nstages:\n  build:\n    - name: ok\n      run: tp.log-and-output\n  other:\n    - name: bad\n      run: tp.nosuch\n",
-    url = fixture_url()
+    url = fixture_url("test_plugin.wasm")
   );
   let Err(err) = Pipeline::load(&eng, &manifest(&yaml), o, &tx, &CancellationToken::new()).await else {
     panic!("must fail on the excluded stage's bad middleware");
@@ -252,7 +231,7 @@ async fn reports_every_incompatible_plugin() {
   let eng = Engine::new(EngineSettings::default()).unwrap();
   let (tx, _rx) = event_channel();
   let dir = tempfile::tempdir().unwrap();
-  let old = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/test_plugin_v0_3.wasm");
+  let old = fixture("test_plugin_v0_3.wasm");
   let first = dir.path().join("old_one.wasm");
   let second = dir.path().join("old_two.wasm");
   std::fs::copy(&old, &first).unwrap();
@@ -260,7 +239,7 @@ async fn reports_every_incompatible_plugin() {
   let yaml = format!(
     "name: demo\nplugins:\n  - name: a\n    url: file://{}\n  - name: ok\n    url: {}\n    permissions:\n      network: [api.example.com]\n  - name: b\n    url: file://{}\nstages:\n  build:\n    - name: s1\n      run: ok.log-and-output\n",
     first.display(),
-    fixture_url(),
+    fixture_url("test_plugin.wasm"),
     second.display()
   );
   let Err(err) = Pipeline::load(&eng, &manifest(&yaml), opts(), &tx, &CancellationToken::new()).await else {
@@ -284,7 +263,7 @@ async fn incompatible_plugins_keep_declaration_order() {
   let eng = Engine::new(EngineSettings::default()).unwrap();
   let (tx, _rx) = event_channel();
   let dir = tempfile::tempdir().unwrap();
-  let old = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/test_plugin_v0_3.wasm");
+  let old = fixture("test_plugin_v0_3.wasm");
   let first = dir.path().join("old_one.wasm");
   let second = dir.path().join("old_two.wasm");
   std::fs::copy(&old, &first).unwrap();
@@ -306,7 +285,7 @@ async fn incompatible_plugins_keep_declaration_order() {
 fn yaml_with_permissions(permissions: &str) -> String {
   format!(
     "name: demo\nplugins:\n  - name: tp\n    url: {}\n{permissions}stages:\n  build:\n    - name: s1\n      run: tp.log-and-output\n",
-    fixture_url()
+    fixture_url("test_plugin.wasm")
   )
 }
 
@@ -345,7 +324,7 @@ async fn reports_the_missing_grant_of_every_plugin() {
   let (tx, _rx) = event_channel();
   let yaml = format!(
     "name: demo\nplugins:\n  - name: one\n    url: {url}\n  - name: granted\n    url: {url}\n    permissions:\n      network: [api.example.com]\n  - name: two\n    url: {url}\nstages:\n  build:\n    - name: s1\n      run: one.log-and-output\n",
-    url = fixture_url()
+    url = fixture_url("test_plugin.wasm")
   );
   let Err(PipelineError::MissingGrants(found)) =
     Pipeline::load(&eng, &manifest(&yaml), opts(), &tx, &CancellationToken::new()).await
@@ -400,7 +379,7 @@ async fn missing_grant_is_reported_before_init_runs() {
   let (tx, _rx) = event_channel();
   let yaml = format!(
     "name: d\nplugins:\n  - name: tp\n    url: {}\n    config:\n      failInit: 'true'\nstages:\n  b:\n    - name: s\n      run: tp.log-and-output\n",
-    fixture_url()
+    fixture_url("test_plugin.wasm")
   );
   let Err(err) = Pipeline::load(&eng, &manifest(&yaml), opts(), &tx, &CancellationToken::new()).await else {
     panic!("must fail");
@@ -415,7 +394,7 @@ async fn missing_grant_of_one_plugin_stops_init_of_every_plugin() {
   let (tx, _rx) = event_channel();
   let yaml = format!(
     "name: d\nplugins:\n  - name: granted\n    url: {url}\n    permissions:\n      network: [api.example.com]\n    config:\n      failInit: 'true'\n  - name: bare\n    url: {url}\nstages:\n  b:\n    - name: s\n      run: granted.log-and-output\n",
-    url = fixture_url()
+    url = fixture_url("test_plugin.wasm")
   );
   let Err(err) = Pipeline::load(&eng, &manifest(&yaml), opts(), &tx, &CancellationToken::new()).await else {
     panic!("must fail");

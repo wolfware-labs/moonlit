@@ -100,7 +100,7 @@ fn clean_counts_and_removes_cached_plugins() {
     .args(["cache", "clean"])
     .assert()
     .success()
-    .stdout(contains("Removed 1 plugins"));
+    .stdout(contains("Removed 1 plugins, 0 refs; freed "));
   assert!(!cache.path().join("plugins").exists());
 }
 

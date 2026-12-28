@@ -12,7 +12,7 @@ const RUNTIME_ONLY: [&str; 8] = [
   "dirs",
 ];
 
-const DIRECT: [&str; 4] = ["indexmap", "miette", "saphyr-parser", "thiserror"];
+const DIRECT: [&str; 5] = ["humantime", "indexmap", "miette", "saphyr-parser", "thiserror"];
 
 fn slim_dependency_names(extra: &[&str]) -> BTreeSet<String> {
   let output = Command::new(env!("CARGO"))

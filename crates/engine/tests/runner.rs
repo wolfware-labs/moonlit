@@ -1,52 +1,26 @@
+#[path = "support/drain.rs"]
+mod drain;
+#[path = "support/pipeline.rs"]
+mod pipeline;
 #[path = "support/within.rs"]
 mod within;
 
-use std::path::Path;
 use std::time::Duration;
 
+use drain::drain;
 use moonlit_engine::engine::Engine;
 use moonlit_engine::engine::config::EngineSettings;
 use moonlit_engine::logging::LogLevel;
-use moonlit_engine::pipeline::manifest::PipelineManifest;
 use moonlit_engine::pipeline::{
   EventReceiver, EventSender, Pipeline, PipelineError, PipelineEvent, PipelineOptions, PipelineSummary, event_channel,
 };
 use moonlit_engine::plugin::host::HostEventSink;
 use moonlit_engine::plugin::publish::PLUGIN_WORLD;
 use moonlit_engine::plugin::world::{check, contract_version};
+use pipeline::{fixture_url, manifest, opts};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
-use within::within_limit;
-
-fn fixture_url() -> String {
-  let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/test_plugin.wasm");
-  format!("file://{}", p.display())
-}
-
-fn manifest(yaml: &str) -> PipelineManifest {
-  PipelineManifest {
-    working_dir: std::env::temp_dir(),
-    file_name: "release.yml".to_string(),
-    content: yaml.to_string(),
-  }
-}
-
-fn opts() -> PipelineOptions {
-  PipelineOptions {
-    stages_filter: vec![],
-    cli_args: vec![],
-    step_timeout: None,
-    offline: false,
-  }
-}
-
-fn drain(rx: &mut EventReceiver) -> Vec<PipelineEvent> {
-  let mut out = Vec::new();
-  while let Ok(ev) = rx.try_recv() {
-    out.push(ev);
-  }
-  out
-}
+use within::{within, within_limit};
 
 async fn load_and_run(yaml: &str, o: PipelineOptions) -> (Result<PipelineSummary, PipelineError>, Vec<PipelineEvent>) {
   let eng = Engine::new(EngineSettings::default()).unwrap();
@@ -63,7 +37,7 @@ async fn load_and_run(yaml: &str, o: PipelineOptions) -> (Result<PipelineSummary
 async fn happy_path_runs_step_and_emits_events() {
   let yaml = format!(
     "name: d\nplugins:\n  - name: tp\n    url: {}\n    permissions:\n      network: [api.example.com]\nstages:\n  build:\n    - name: s1\n      run: tp.log-and-output\n",
-    fixture_url()
+    fixture_url("test_plugin.wasm")
   );
   let (result, events) = load_and_run(&yaml, opts()).await;
   let summary = result.expect("run ok");
@@ -82,7 +56,7 @@ async fn happy_path_runs_step_and_emits_events() {
 /// `test_plugin_v0_4.wasm` is never rebuilt, so it stays on the oldest contract this engine loads.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_plugin_on_the_oldest_supported_contract_runs() {
-  let plugin = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/test_plugin_v0_4.wasm");
+  let plugin = pipeline::fixture("test_plugin_v0_4.wasm");
   let newest = contract_version(PLUGIN_WORLD).unwrap();
   let oldest = format!("moonlit:plugin@{}.{}.0", newest.major, newest.minor);
   assert_eq!(check(&std::fs::read(&plugin).unwrap()).unwrap(), oldest);
@@ -109,7 +83,7 @@ async fn a_plugin_on_the_oldest_supported_contract_runs() {
 async fn falsy_condition_skips_the_step() {
   let yaml = format!(
     "name: d\nplugins:\n  - name: tp\n    url: {}\n    permissions:\n      network: [api.example.com]\nstages:\n  build:\n    - name: s1\n      run: tp.log-and-output\n      condition: \"false\"\n",
-    fixture_url()
+    fixture_url("test_plugin.wasm")
   );
   let (result, events) = load_and_run(&yaml, opts()).await;
   let summary = result.expect("run ok");
@@ -127,7 +101,7 @@ async fn step_output_is_visible_to_a_later_condition() {
   // s1 (log-and-output) emits output "step" == "s1"; s2's condition reads it.
   let yaml = format!(
     "name: d\nplugins:\n  - name: tp\n    url: {url}\n    permissions:\n      network: [api.example.com]\nstages:\n  build:\n    - name: s1\n      run: tp.log-and-output\n    - name: s2\n      run: tp.log-and-output\n      condition: \"output.s1.step == 's1'\"\n",
-    url = fixture_url()
+    url = fixture_url("test_plugin.wasm")
   );
   let (result, _events) = load_and_run(&yaml, opts()).await;
   let summary = result.expect("run ok");
@@ -140,7 +114,7 @@ async fn step_output_is_visible_to_a_later_condition() {
 async fn failing_step_without_continue_on_error_stops_with_exit_4() {
   let yaml = format!(
     "name: d\nplugins:\n  - name: tp\n    url: {url}\n    permissions:\n      network: [api.example.com]\nstages:\n  build:\n    - name: s1\n      run: tp.fail\n    - name: s2\n      run: tp.log-and-output\n",
-    url = fixture_url()
+    url = fixture_url("test_plugin.wasm")
   );
   let (result, _events) = load_and_run(&yaml, opts()).await;
   let Err(err) = result else {
@@ -159,7 +133,7 @@ async fn failing_step_without_continue_on_error_stops_with_exit_4() {
 async fn continue_on_error_runs_past_a_failure_but_reports_unsuccessful() {
   let yaml = format!(
     "name: d\nplugins:\n  - name: tp\n    url: {url}\n    permissions:\n      network: [api.example.com]\nstages:\n  build:\n    - name: s1\n      run: tp.fail\n      continueOnError: \"true\"\n    - name: s2\n      run: tp.log-and-output\n",
-    url = fixture_url()
+    url = fixture_url("test_plugin.wasm")
   );
   let (result, _events) = load_and_run(&yaml, opts()).await;
   let summary = result.expect("run reaches the end");
@@ -176,7 +150,7 @@ async fn continue_on_error_runs_past_a_failure_but_reports_unsuccessful() {
 async fn trap_poisons_its_plugin_but_pipeline_continues_on_others() {
   // a.boom traps (continueOnError) -> plugin `a` poisoned for the rest of the run.
   // b.log-and-output runs normally (different plugin). a.log-and-output fails fast (a is dead).
-  let url = fixture_url();
+  let url = fixture_url("test_plugin.wasm");
   let yaml = format!(
     "name: d\nplugins:\n  - name: a\n    url: {url}\n    permissions:\n      network: [api.example.com]\n  - name: b\n    url: {url}\n    permissions:\n      network: [api.example.com]\nstages:\n  build:\n    - name: s1\n      run: a.boom\n      continueOnError: \"true\"\n    - name: s2\n      run: b.log-and-output\n    - name: s3\n      run: a.log-and-output\n      continueOnError: \"true\"\n"
   );
@@ -201,7 +175,7 @@ async fn trap_poisons_its_plugin_but_pipeline_continues_on_others() {
 async fn non_trap_execute_error_does_not_poison_the_plugin() {
   // bad-output returns successful=true but an invalid-JSON output value -> host BadJson error.
   // The wasm Store is NOT trapped, so a later step on the SAME plugin must still run.
-  let url = fixture_url();
+  let url = fixture_url("test_plugin.wasm");
   let yaml = format!(
     "name: d\nplugins:\n  - name: a\n    url: {url}\n    permissions:\n      network: [api.example.com]\nstages:\n  build:\n    - name: s1\n      run: a.bad-output\n      continueOnError: \"true\"\n    - name: s2\n      run: a.log-and-output\n"
   );
@@ -219,7 +193,7 @@ async fn non_trap_execute_error_does_not_poison_the_plugin() {
 async fn duplicate_output_key_fails_the_step() {
   let yaml = format!(
     "name: d\nplugins:\n  - name: tp\n    url: {url}\n    permissions:\n      network: [api.example.com]\nstages:\n  build:\n    - name: s1\n      run: tp.dup-output\n",
-    url = fixture_url()
+    url = fixture_url("test_plugin.wasm")
   );
   let (result, _events) = load_and_run(&yaml, opts()).await;
   let Err(err) = result else {
@@ -236,7 +210,7 @@ async fn halt_if_true_stops_cleanly_and_is_successful() {
   // s1 emits output "step"=="s1"; haltIf true → halt after s1; s2 never runs.
   let yaml = format!(
     "name: d\nplugins:\n  - name: tp\n    url: {url}\n    permissions:\n      network: [api.example.com]\nstages:\n  build:\n    - name: s1\n      run: tp.log-and-output\n      haltIf: \"output.s1.step == 's1'\"\n    - name: s2\n      run: tp.log-and-output\n",
-    url = fixture_url()
+    url = fixture_url("test_plugin.wasm")
   );
   let (result, events) = load_and_run(&yaml, opts()).await;
   let summary = result.expect("halt is a success");
@@ -254,7 +228,7 @@ async fn halt_if_true_stops_cleanly_and_is_successful() {
 async fn halt_if_evaluation_error_fails_the_step() {
   let yaml = format!(
     "name: d\nplugins:\n  - name: tp\n    url: {url}\n    permissions:\n      network: [api.example.com]\nstages:\n  build:\n    - name: s1\n      run: tp.log-and-output\n      haltIf: \"this is not @ valid\"\n",
-    url = fixture_url()
+    url = fixture_url("test_plugin.wasm")
   );
   let (result, _events) = load_and_run(&yaml, opts()).await;
   let Err(err) = result else {
@@ -270,7 +244,7 @@ async fn all_steps_filtered_out_yields_seed_warning_and_success() {
   o.stages_filter = vec!["nonexistent".to_string()];
   let yaml = format!(
     "name: d\nplugins:\n  - name: tp\n    url: {url}\n    permissions:\n      network: [api.example.com]\nstages:\n  build:\n    - name: s1\n      run: tp.log-and-output\n",
-    url = fixture_url()
+    url = fixture_url("test_plugin.wasm")
   );
   let (result, _events) = load_and_run(&yaml, o).await;
   let summary = result.expect("run ok");
@@ -288,7 +262,7 @@ async fn step_timeout_is_a_fatal_abort_even_with_continue_on_error() {
   o.step_timeout = Some(Duration::from_millis(150));
   let yaml = format!(
     "name: d\nplugins:\n  - name: tp\n    url: {url}\n    permissions:\n      network: [api.example.com]\nstages:\n  build:\n    - name: slow\n      run: tp.sleep\n      continueOnError: \"true\"\n      config:\n        ms: \"600000\"\n    - name: after\n      run: tp.log-and-output\n",
-    url = fixture_url()
+    url = fixture_url("test_plugin.wasm")
   );
   let (result, _events) = load_and_run(&yaml, o).await;
   let Err(err) = result else {
@@ -307,7 +281,7 @@ async fn cancel_before_a_step_stops_with_the_boundary_message() {
   let (tx, _rx) = event_channel();
   let yaml = format!(
     "name: d\nplugins:\n  - name: tp\n    url: {url}\n    permissions:\n      network: [api.example.com]\nstages:\n  build:\n    - name: s1\n      run: tp.log-and-output\n",
-    url = fixture_url()
+    url = fixture_url("test_plugin.wasm")
   );
   let pipeline = Pipeline::load(&eng, &manifest(&yaml), opts(), &tx, &CancellationToken::new())
     .await
@@ -329,7 +303,7 @@ async fn cancel_during_execute_stops_with_the_user_message() {
   let (tx, mut rx) = event_channel();
   let yaml = format!(
     "name: d\nplugins:\n  - name: tp\n    url: {url}\n    permissions:\n      network: [api.example.com]\nstages:\n  build:\n    - name: slow\n      run: tp.sleep\n      config:\n        ms: \"600000\"\n",
-    url = fixture_url()
+    url = fixture_url("test_plugin.wasm")
   );
   let pipeline = Pipeline::load(&eng, &manifest(&yaml), opts(), &tx, &CancellationToken::new())
     .await
@@ -359,10 +333,9 @@ async fn cancel_during_execute_stops_with_the_user_message() {
 const LOGGED: usize = 5000;
 
 fn log_lines_yaml() -> String {
-  let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/test_plugin_logs.wasm");
   format!(
-    "plugins:\n  - name: tp\n    url: file://{}\n    permissions:\n      network: [api.example.com]\nstages:\n  build:\n    - name: s1\n      run: tp.log-lines\n      continueOnError: \"true\"\n      config:\n        logLines: '{LOGGED}'\n    - name: s2\n      run: tp.log-lines\n",
-    fixture.display()
+    "plugins:\n  - name: tp\n    url: {}\n    permissions:\n      network: [api.example.com]\nstages:\n  build:\n    - name: s1\n      run: tp.log-lines\n      continueOnError: \"true\"\n      config:\n        logLines: '{LOGGED}'\n    - name: s2\n      run: tp.log-lines\n",
+    fixture_url("test_plugin_logs.wasm")
   )
 }
 
@@ -380,10 +353,9 @@ async fn start_logging(
 }
 
 fn start_logging_load(cancel: CancellationToken) -> (JoinHandle<Result<Pipeline, PipelineError>>, EventReceiver) {
-  let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/test_plugin_logs.wasm");
   let yaml = format!(
-    "plugins:\n  - name: tp\n    url: file://{}\n    permissions:\n      network: [api.example.com]\n    config:\n      logLines: '{LOGGED}'\nstages:\n  build:\n    - name: s1\n      run: tp.log-lines\n",
-    fixture.display()
+    "plugins:\n  - name: tp\n    url: {}\n    permissions:\n      network: [api.example.com]\n    config:\n      logLines: '{LOGGED}'\nstages:\n  build:\n    - name: s1\n      run: tp.log-lines\n",
+    fixture_url("test_plugin_logs.wasm")
   );
   let eng = Engine::new(EngineSettings::default()).unwrap();
   let (tx, rx) = event_channel();
@@ -420,22 +392,19 @@ async fn a_step_paused_by_an_unread_backlog_still_times_out() {
 }
 
 async fn wait_for_the_first_line(rx: &mut EventReceiver) {
-  within_limit(async {
-    loop {
-      let event = rx.recv().await.expect("the queue closed before the first log line");
-      if matches!(event, PipelineEvent::StepLog { message, .. } if message == "line 0") {
-        break;
-      }
+  loop {
+    let event = rx.recv().await.expect("the queue closed before the first log line");
+    if matches!(event, PipelineEvent::StepLog { message, .. } if message == "line 0") {
+      break;
     }
-  })
-  .await;
+  }
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_step_paused_by_an_unread_backlog_is_still_canceled() {
   let cancel = CancellationToken::new();
   let (run, mut rx) = start_logging(opts(), cancel.clone()).await;
-  wait_for_the_first_line(&mut rx).await;
+  within_limit(wait_for_the_first_line(&mut rx)).await;
   tokio::time::sleep(Duration::from_secs(1)).await;
   assert!(!run.is_finished());
   cancel.cancel();
@@ -449,11 +418,14 @@ async fn a_step_paused_by_an_unread_backlog_is_still_canceled() {
   assert!(kept > 0 && kept < LOGGED, "the backlog paused the plugin: {kept}");
 }
 
+/// Waiting for the first line during load includes compiling the plugin.
+const LOAD_FIRST_LINE_LIMIT: Duration = Duration::from_secs(120);
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_load_paused_by_an_unread_backlog_is_canceled() {
   let cancel = CancellationToken::new();
   let (load, mut rx) = start_logging_load(cancel.clone());
-  wait_for_the_first_line(&mut rx).await;
+  within(LOAD_FIRST_LINE_LIMIT, wait_for_the_first_line(&mut rx)).await;
   tokio::time::sleep(Duration::from_secs(1)).await;
   assert!(!load.is_finished());
   cancel.cancel();
@@ -533,4 +505,19 @@ async fn a_step_that_waits_for_the_reader_times_out() {
   };
   assert_eq!(err.to_string(), "pipeline execution failed: Step 's1' timed out after 200ms");
   assert_eq!(logged(&drain(&mut rx)), 0, "the plugin never ran");
+}
+
+#[tokio::test]
+async fn a_step_that_computes_forever_times_out() {
+  let yaml = format!(
+    "plugins:\n  - name: tp\n    url: {}\n    permissions:\n      network: [api.example.com]\nstages:\n  build:\n    - name: s1\n      run: tp.spin\n",
+    fixture_url("test_plugin_spin.wasm")
+  );
+  let options = PipelineOptions {
+    step_timeout: Some(Duration::from_millis(300)),
+    ..opts()
+  };
+  let (result, _events) = load_and_run(&yaml, options).await;
+  let error = result.expect_err("the step never returns");
+  assert!(error.to_string().contains("Step 's1' timed out after 300ms"), "{error}");
 }

@@ -17,8 +17,8 @@ wit-bindgen = "0.59.0"
 log-lines = []
 # The host_filesystem test uses the filesystem probes.
 fs-probe = []
-# The Ctrl-C test uses the spinOnInit plugin setting.
-spin-on-init = []
+# The Ctrl-C and CPU limit tests use the spin middleware and the spinOnInit plugin setting.
+spin = []
 
 [profile.release]
 opt-level = "s"

@@ -9,7 +9,7 @@ mod sleeping;
 
 use sleeping::sleeping_release;
 use std::os::unix::fs::PermissionsExt;
-use std::process::Stdio;
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
@@ -25,12 +25,8 @@ fn start(name: &str) -> (isolated::Running, TempDir) {
   (run, dir)
 }
 
-/// Starts a run of `yaml` whose events go to a pipe, with `bin` in the release's folder first on its `PATH`.
-fn start_json(yaml: &str) -> (isolated::Running, TempDir) {
-  start_json_in(tempfile::tempdir().unwrap(), yaml)
-}
-
-fn start_json_in(dir: TempDir, yaml: &str) -> (isolated::Running, TempDir) {
+/// Starts a run of `yaml` in `dir` whose events go to a pipe, with the folder's `bin` first on its `PATH`.
+fn start_json(dir: TempDir, yaml: &str, configure: impl FnOnce(&mut Command)) -> (isolated::Running, TempDir) {
   let release = dir.path().join("release.yml");
   std::fs::write(&release, yaml).unwrap();
   let host = std::env::var_os("PATH").unwrap();
@@ -42,28 +38,39 @@ fn start_json_in(dir: TempDir, yaml: &str) -> (isolated::Running, TempDir) {
       .env("PATH", std::env::join_paths(folders).unwrap())
       .stdout(Stdio::piped())
       .stderr(Stdio::null());
+    configure(command);
   });
   (run, dir)
 }
 
-#[test]
-fn one_ctrl_c_ends_a_load_whose_plugin_never_yields() {
-  let (mut run, _dir) = start_json(&format!(
+fn one_ctrl_c_ends_a_spinning_load(configure: impl FnOnce(&mut Command)) {
+  let yaml = format!(
     "plugins:\n  - name: tp\n    url: {}\n    permissions:\n      network: [api.example.com]\n    config:\n      spinOnInit: 'true'\nstages:\n  build:\n    - name: s1\n      run: tp.log-and-output\n",
     fixtures::fixture_url("test_plugin_spin.wasm")
-  ));
+  );
+  let (mut run, _dir) = start_json(tempfile::tempdir().unwrap(), &yaml, configure);
   let stdout = run.stdout.take().unwrap();
   let mut lines = run.lines(stdout);
   lines
     .find(|line| line.contains("\"spinning\""))
     .expect("the plugin begins to spin before stdout closes");
-
   isolated::interrupt(run.id());
-
   assert_eq!(run.exit_code(), Some(4));
   let last = lines.last().expect("the run prints why it ended");
   assert!(last.contains("\"type\":\"error\""), "{last}");
   assert!(last.contains("Pipeline execution was cancelled by the user."), "{last}");
+}
+
+#[test]
+fn one_ctrl_c_ends_a_load_whose_plugin_computes_forever() {
+  one_ctrl_c_ends_a_spinning_load(|_| {});
+}
+
+#[test]
+fn one_ctrl_c_ends_a_load_whose_plugin_computes_forever_on_the_only_worker() {
+  one_ctrl_c_ends_a_spinning_load(|command| {
+    command.env("TOKIO_WORKER_THREADS", "1");
+  });
 }
 
 #[test]
@@ -80,7 +87,7 @@ fn a_program_a_plugin_started_ends_with_a_canceled_load() {
     "plugins:\n  - name: tp\n    url: {}\n    permissions:\n      network: [api.example.com]\n      exec: [ticker]\n    config:\n      execOnInit: ticker\nstages:\n  build:\n    - name: s1\n      run: tp.log-and-output\n",
     fixtures::fixture_url("test_plugin.wasm")
   );
-  let (mut run, dir) = start_json_in(dir, &yaml);
+  let (mut run, dir) = start_json(dir, &yaml, |_| {});
   let ticks = || std::fs::metadata(dir.path().join("ticks")).map_or(0, |file| file.len());
   let deadline = Instant::now() + Duration::from_secs(30);
   while ticks() == 0 {

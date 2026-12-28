@@ -4,8 +4,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
-use moonlit_engine::engine::Engine;
 use moonlit_engine::engine::config::EngineSettings;
+use moonlit_engine::engine::{CallLimits, Engine};
 use moonlit_engine::logging::LogLevel;
 use moonlit_engine::pipeline::config::{FilesystemAccess, Permissions, parse_config};
 use moonlit_engine::pipeline::manifest::PipelineManifest;
@@ -14,8 +14,8 @@ use moonlit_engine::plugin::host::{HostEventSink, NullSink, ReleaseContext, driv
 use moonlit_engine::plugin::permissions::{DeclaredPermission, PermissionKind, uncovered_required};
 use moonlit_engine::plugin::publish::{PLUGIN_WORLD, PluginArtifact, PluginArtifactMetadata};
 use moonlit_engine::plugin::world::{check, supports};
-use moonlit_engine::plugin::{Plugin, PluginInstanceConfig};
-use tokio::runtime::Runtime;
+use moonlit_engine::plugin::{Plugin, PluginInstance, PluginInstanceConfig};
+use tokio::runtime::{Builder, Runtime};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use wiremock::matchers::method;
@@ -24,6 +24,8 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 const FIXTURE: &[u8] = include_bytes!("../tests/fixtures/test_plugin.wasm");
 
 const PDK_SAMPLE: &[u8] = include_bytes!("../tests/fixtures/pdk_sample.wasm");
+
+const SPIN: &[u8] = include_bytes!("../tests/fixtures/test_plugin_spin.wasm");
 
 const RELEASE_YML: &str = include_str!("fixtures/release.yml");
 
@@ -37,13 +39,25 @@ fn instance_config() -> PluginInstanceConfig {
 }
 
 fn engine() -> (Engine, tempfile::TempDir) {
+  engine_with(CallLimits::default())
+}
+
+fn engine_with(call_limits: CallLimits) -> (Engine, tempfile::TempDir) {
   let cache = tempfile::tempdir().expect("cache dir");
   let engine = Engine::new(EngineSettings {
     cache_dir: Some(cache.path().to_path_buf()),
+    call_limits,
     ..EngineSettings::default()
   })
   .expect("engine");
   (engine, cache)
+}
+
+fn release_context(step_name: &str) -> ReleaseContext {
+  ReleaseContext {
+    working_directory: "/work".to_string(),
+    step_name: step_name.to_string(),
+  }
 }
 
 fn parse_release_config(c: &mut Criterion) {
@@ -53,6 +67,16 @@ fn parse_release_config(c: &mut Criterion) {
   let invalid = RELEASE_YML.replacen("condition:", "condition: [false] #", 1);
   c.bench_function("parse_release_config_wrong_shape", |b| {
     b.iter(|| parse_config(black_box(&invalid), "release.yml").expect_err("condition must be an expression"));
+  });
+  let invalid = RELEASE_YML.replacen("cpuTimeLimit: 20m", "cpuTimeLimit: soon", 1);
+  let error = parse_config(&invalid, "release.yml").expect_err("the limit is no duration");
+  assert!(
+    error.message().starts_with("Invalid cpuTimeLimit value: soon."),
+    "{}",
+    error.message()
+  );
+  c.bench_function("parse_release_config_invalid_cpu_time_limit", |b| {
+    b.iter(|| parse_config(black_box(&invalid), "release.yml").expect_err("the limit is no duration"));
   });
 }
 
@@ -82,10 +106,7 @@ fn load_plugin(c: &mut Criterion) {
 fn execute_middleware(c: &mut Criterion) {
   let rt = Runtime::new().expect("tokio runtime");
   let (engine, _cache) = engine();
-  let context = ReleaseContext {
-    working_directory: "/work".to_string(),
-    step_name: "compile".to_string(),
-  };
+  let context = release_context("compile");
   let cases = [
     (
       "execute_middleware",
@@ -138,10 +159,7 @@ fn plugin_http_get(c: &mut Criterion) {
     .expect("instantiate");
   rt.block_on(instance.init(&serde_json::json!({}))).expect("init");
   let config = serde_json::json!({ "scheme": "http", "authority": server.address().to_string(), "path": "/" });
-  let context = ReleaseContext {
-    working_directory: "/work".to_string(),
-    step_name: "fetch".to_string(),
-  };
+  let context = release_context("fetch");
   c.bench_function("plugin_http_get", |b| {
     b.iter_batched(
       || context.clone(),
@@ -154,6 +172,85 @@ fn plugin_http_get(c: &mut Criterion) {
       },
       BatchSize::SmallInput,
     );
+  });
+}
+
+/// A call long enough to give its thread back a few times.
+fn compute_in_plugin(c: &mut Criterion) {
+  let rt = Runtime::new().expect("tokio runtime");
+  let (engine, _cache) = engine();
+  let mut instance = rt
+    .block_on(Plugin::instantiate(&engine, SPIN, instance_config(), Arc::new(NullSink)))
+    .expect("instantiate");
+  let config = serde_json::json!({ "rounds": "20000000" });
+  let context = release_context("compute");
+  c.bench_function("compute_in_plugin", |b| {
+    b.iter_batched(
+      || context.clone(),
+      |ctx| {
+        let result = rt
+          .block_on(instance.execute("spin", ctx, black_box(&config)))
+          .expect("execute");
+        assert!(result.successful, "{:?}", result.error_message);
+        result
+      },
+      BatchSize::PerIteration,
+    );
+  });
+}
+
+/// Most of the measured time is the limit itself and the wait for the next tick. An instance that reached its limit
+/// cannot be used again, so each call gets a new one.
+fn stop_at_cpu_time_limit(c: &mut Criterion) {
+  let rt = Runtime::new().expect("tokio runtime");
+  let (engine, _cache) = engine();
+  let endless = serde_json::json!({});
+  let load = || {
+    let mut instance = rt
+      .block_on(Plugin::instantiate(&engine, SPIN, instance_config(), Arc::new(NullSink)))
+      .expect("instantiate");
+    instance.set_cpu_time_limit(Duration::from_millis(20));
+    instance
+  };
+  let stop = |mut instance: PluginInstance| {
+    let error = rt
+      .block_on(instance.execute("spin", release_context("compute"), black_box(&endless)))
+      .expect_err("the plugin never returns");
+    (instance, error)
+  };
+  let (_, error) = stop(load());
+  assert!(error.to_string().contains("it reached its CPU time limit of 20ms"), "{error}");
+  c.bench_function("stop_at_cpu_time_limit", |b| {
+    b.iter_batched(load, stop, BatchSize::PerIteration);
+  });
+}
+
+/// The paused clock jumps to the limit as soon as the plugin waits, so only the work around the wait is measured.
+fn stop_at_elapsed_limit(c: &mut Criterion) {
+  let rt = Builder::new_current_thread()
+    .enable_all()
+    .start_paused(true)
+    .build()
+    .expect("tokio runtime");
+  let (engine, _cache) = engine_with(CallLimits {
+    elapsed: Some(Duration::from_secs(5)),
+    ..CallLimits::default()
+  });
+  let config = serde_json::json!({ "ms": "600000" });
+  let load = || {
+    rt.block_on(Plugin::instantiate(&engine, FIXTURE, instance_config(), Arc::new(NullSink)))
+      .expect("instantiate")
+  };
+  let stop = |mut instance: PluginInstance| {
+    let error = rt
+      .block_on(instance.execute("sleep", release_context("wait"), black_box(&config)))
+      .expect_err("the plugin sleeps past the limit");
+    (instance, error)
+  };
+  let (_, error) = stop(load());
+  assert!(error.to_string().contains("it did not finish within 5s"), "{error}");
+  c.bench_function("stop_at_elapsed_limit", |b| {
+    b.iter_batched(load, stop, BatchSize::PerIteration);
   });
 }
 
@@ -269,19 +366,25 @@ fn deliver_log_lines(c: &mut Criterion) {
   });
 }
 
-fn pipeline_manifest(steps: usize) -> PipelineManifest {
-  let fixture = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/test_plugin.wasm");
-  let mut content = format!(
-    "plugins:\n  - name: tp\n    url: file://{fixture}\n    permissions:\n      network: [api.example.com]\nstages:\n  build:\n"
-  );
-  for n in 0..steps {
-    writeln!(content, "    - name: s{n}\n      run: tp.log-and-output").expect("writing to a String");
-  }
+/// A release file with one plugin, the fixture `component`, and the given steps.
+fn release_file(component: &str, steps: &str) -> PipelineManifest {
+  let fixtures = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
   PipelineManifest {
     working_dir: std::env::temp_dir(),
     file_name: "release.yml".to_string(),
-    content,
+    content: format!(
+      "plugins:\n  - name: tp\n    url: file://{fixtures}/{component}\n    permissions:\n      network: [api.example.com]\nstages:\n  build:\n{steps}"
+    ),
   }
+}
+
+/// A release file of short steps, each with `fields` added.
+fn pipeline_manifest(steps: usize, fields: &str) -> PipelineManifest {
+  let mut content = String::new();
+  for n in 0..steps {
+    writeln!(content, "    - name: s{n}\n      run: tp.log-and-output{fields}").expect("writing to a String");
+  }
+  release_file("test_plugin.wasm", &content)
 }
 
 fn pipeline_options() -> PipelineOptions {
@@ -296,7 +399,7 @@ fn pipeline_options() -> PipelineOptions {
 fn load_pipeline(c: &mut Criterion) {
   let rt = Runtime::new().expect("tokio runtime");
   let (engine, _cache) = engine();
-  let manifest = pipeline_manifest(1);
+  let manifest = pipeline_manifest(1, "");
   c.bench_function("load_pipeline", |b| {
     b.iter_batched(
       event_channel,
@@ -367,34 +470,55 @@ fn cancel_load(c: &mut Criterion) {
   });
 }
 
+/// Why a run fails whose only step computes forever under a limit of its own.
+fn step_limit_error(rt: &Runtime, engine: &Engine) -> String {
+  let step = "    - name: s1\n      run: tp.spin\n      cpuTimeLimit: 20ms\n";
+  let manifest = release_file("test_plugin_spin.wasm", step);
+  let (sender, _unread) = event_channel();
+  let cancel = CancellationToken::new();
+  let pipeline = rt
+    .block_on(Pipeline::load(engine, &manifest, pipeline_options(), &sender, &cancel))
+    .unwrap_or_else(|e| panic!("load: {e}"));
+  rt.block_on(pipeline.run(sender, cancel))
+    .expect_err("the step never returns")
+    .to_string()
+}
+
 fn run_pipeline(c: &mut Criterion) {
   const STEPS: usize = 50;
   let rt = Runtime::new().expect("tokio runtime");
   let (engine, _cache) = engine();
-  let manifest = pipeline_manifest(STEPS);
-  c.bench_function("run_pipeline", |b| {
-    b.iter_batched(
-      || {
-        let (sender, receiver) = event_channel();
-        let reader = count_events(&rt, receiver);
-        let pipeline = rt
-          .block_on(Pipeline::load(
-            &engine,
-            &manifest,
-            pipeline_options(),
-            &sender,
-            &CancellationToken::new(),
-          ))
-          .unwrap_or_else(|e| panic!("load: {e}"));
-        (pipeline, sender, reader)
-      },
-      |(pipeline, sender, reader)| {
-        rt.block_on(pipeline.run(sender, CancellationToken::new())).expect("run");
-        assert!(rt.block_on(reader).expect("reader") >= STEPS * 4);
-      },
-      BatchSize::PerIteration,
-    );
-  });
+  let error = step_limit_error(&rt, &engine);
+  assert!(error.contains("it reached its CPU time limit of 20ms"), "{error}");
+  for (name, fields) in [
+    ("run_pipeline", ""),
+    ("run_pipeline_with_step_limits", "\n      cpuTimeLimit: 20m"),
+  ] {
+    let manifest = pipeline_manifest(STEPS, fields);
+    c.bench_function(name, |b| {
+      b.iter_batched(
+        || {
+          let (sender, receiver) = event_channel();
+          let reader = count_events(&rt, receiver);
+          let pipeline = rt
+            .block_on(Pipeline::load(
+              &engine,
+              &manifest,
+              pipeline_options(),
+              &sender,
+              &CancellationToken::new(),
+            ))
+            .unwrap_or_else(|e| panic!("load: {e}"));
+          (pipeline, sender, reader)
+        },
+        |(pipeline, sender, reader)| {
+          rt.block_on(pipeline.run(sender, CancellationToken::new())).expect("run");
+          assert!(rt.block_on(reader).expect("reader") >= STEPS * 4);
+        },
+        BatchSize::PerIteration,
+      );
+    });
+  }
 }
 
 criterion_group!(
@@ -402,6 +526,9 @@ criterion_group!(
   parse_release_config,
   load_plugin,
   execute_middleware,
+  compute_in_plugin,
+  stop_at_cpu_time_limit,
+  stop_at_elapsed_limit,
   plugin_http_get,
   load_machine_certificates,
   check_grants,

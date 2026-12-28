@@ -2172,6 +2172,7 @@ dependencies = [
  "tokio-util",
  "toml",
  "wasmparser 0.264.0",
+ "wat",
  "wiremock",
 ]
 
@@ -2190,6 +2191,7 @@ dependencies = [
  "globset",
  "hex",
  "http-body-util",
+ "humantime",
  "hyper",
  "indexmap",
  "miette",

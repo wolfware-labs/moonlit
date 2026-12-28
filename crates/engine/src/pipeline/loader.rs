@@ -15,6 +15,7 @@ use indexmap::IndexMap;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 
@@ -98,7 +99,7 @@ impl Pipeline {
     let described = describe_plugins(engine, requests, &manifest.working_dir, opts.offline, events).await?;
     reject_ungranted(&described, &source)?;
     let plugins = init_plugins(described, events).await?;
-    let steps = flatten_steps(&config, &plugins, &source, &opts.stages_filter)?;
+    let steps = flatten_steps(&config, &plugins, &source, &opts.stages_filter, engine.call_limits().cpu)?;
 
     Ok(Pipeline {
       plugins: plugins.into_iter().map(|(name, plugin)| (name, plugin.instance)).collect(),
@@ -366,6 +367,7 @@ fn flatten_steps(
   plugins: &IndexMap<String, LoadedPlugin>,
   source: &ConfigSource,
   stages_filter: &[String],
+  cpu_time_limit: Duration,
 ) -> Result<Vec<FlatStep>, PipelineError> {
   let wanted: Vec<String> = stages_filter.iter().map(|stage| stage.to_lowercase()).collect();
   let mut steps = Vec::new();
@@ -386,6 +388,7 @@ fn flatten_steps(
           condition: step.condition.clone(),
           halt_if: step.halt_if.clone(),
           continue_on_error: step.continue_on_error,
+          cpu_time_limit: step.cpu_time_limit.unwrap_or(cpu_time_limit),
           config: step.config.clone(),
         });
       }

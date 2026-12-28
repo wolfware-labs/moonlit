@@ -1,14 +1,19 @@
 use std::sync::Arc;
+use std::time::Duration;
 
 use crate::display::display_safe_text;
 use moonlit_engine::cache::Cache;
-use moonlit_engine::engine::Engine;
+use moonlit_engine::engine::config::EngineSettings;
+use moonlit_engine::engine::{CallLimits, Engine};
 use moonlit_engine::pipeline::config::Permissions;
 use moonlit_engine::plugin::host::{HostEventSink, NullSink};
 use moonlit_engine::plugin::middleware::MiddlewareInfo;
 use moonlit_engine::plugin::resolver::{PluginSource, ResolveError, ResolveOptions, resolve};
 use moonlit_engine::plugin::world::{self, WorldError, WorldMismatch};
 use moonlit_engine::plugin::{Plugin, PluginInstanceConfig, PluginMetadata};
+
+/// How long a plugin may take to answer one question about itself.
+const CALL_LIMIT: Duration = Duration::from_secs(5);
 
 /// What a plugin component says about itself.
 #[derive(Debug)]
@@ -70,7 +75,13 @@ fn for_terminal(error: &anyhow::Error) -> anyhow::Error {
 }
 
 async fn read_plugin(bytes: &[u8], events: Arc<dyn HostEventSink>) -> anyhow::Result<(PluginMetadata, Vec<MiddlewareInfo>)> {
-  let engine = Engine::try_default()?;
+  let engine = Engine::new(EngineSettings {
+    call_limits: CallLimits {
+      elapsed: Some(CALL_LIMIT),
+      ..CallLimits::default()
+    },
+    ..EngineSettings::default()
+  })?;
   let cfg = PluginInstanceConfig {
     working_directory: std::env::temp_dir(),
     permissions: Permissions::deny(),
