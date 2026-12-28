@@ -8,6 +8,7 @@ use crate::bindings::wasi::io::streams::{OutputStream, StreamError};
 use crate::context::{Host, LogLevel};
 use crate::http::{HttpMethod, HttpRequestData, HttpResponseData};
 use crate::process::{ChildHandle, OutputChunk, ProcessCommand, ProcessOutput, StdioStream};
+use crate::upload::{RequestBody, WriteError, buffer_body, send_rest};
 
 /// The real host, backed by the wit-bindgen imports.
 pub struct RealHost;
@@ -120,7 +121,7 @@ fn http_send_impl(req: &HttpRequestData) -> Result<HttpResponseData, String> {
     .set_path_with_query(Some(&req.path_with_query))
     .map_err(|()| "set_path".to_string())?;
 
-  let outgoing_body = request.body().map_err(|()| "body()".to_string())?;
+  let outgoing_body = HostBody::new(request.body().map_err(|()| "body()".to_string())?)?;
   let unsent = buffer_body(outgoing_body, req.body.as_deref().unwrap_or_default())?;
 
   let options = if let Some(ms) = req.timeout_ms {
@@ -143,7 +144,7 @@ fn http_send_impl(req: &HttpRequestData) -> Result<HttpResponseData, String> {
   let future = outgoing_handler::handle(request, options).map_err(|e| format!("handle: {e:?}"))?;
   let answered = future.subscribe();
   let _unfinished = match unsent {
-    Some(unsent) => send_rest(unsent, &answered)?,
+    Some(unsent) => send_rest(unsent, |body| body.wait_for_room(&answered))?,
     None => None,
   };
   answered.block();
@@ -168,83 +169,52 @@ fn http_send_impl(req: &HttpRequestData) -> Result<HttpResponseData, String> {
     match body_stream.blocking_read(8192) {
       Ok(chunk) => body.extend_from_slice(&chunk),
       Err(StreamError::Closed) => break,
-      Err(e) => return Err(format!("body read: {}", stream_error(&e))),
+      Err(StreamError::LastOperationFailed(e)) => return Err(format!("body read: {}", e.to_debug_string())),
     }
   }
   Ok(HttpResponseData { status, headers, body })
 }
 
-/// What the host had no room for before the request was sent. The stream is a child of the body, so it drops first.
-struct Unsent<'a> {
+/// A request body and the stream that fills it. The stream is a child of the body and must drop first, so keep this order.
+struct HostBody {
   stream: OutputStream,
   body: OutgoingBody,
-  bytes: &'a [u8],
 }
 
-/// Gives the host as much of the body as it takes before the request is sent, and ends the body when that is all of it.
-fn buffer_body(body: OutgoingBody, bytes: &[u8]) -> Result<Option<Unsent<'_>>, String> {
-  let stream = body.write().map_err(|()| "body.write()".to_string())?;
-  let bytes = write_ready(&stream, bytes).map_err(|e| format!("write: {}", stream_error(&e)))?;
-  if !bytes.is_empty() {
-    return Ok(Some(Unsent { stream, body, bytes }));
+impl HostBody {
+  fn new(body: OutgoingBody) -> Result<Self, String> {
+    let stream = body.write().map_err(|()| "body.write()".to_string())?;
+    Ok(Self { stream, body })
   }
-  drop(stream);
-  finish_body(body)?;
-  Ok(None)
-}
 
-/// Sends the rest of the body of a request that is on its way. Returns the body when the server answered before taking all
-/// of it: dropping it closes the connection, so the caller keeps it until it has read the answer.
-fn send_rest(unsent: Unsent<'_>, answered: &Pollable) -> Result<Option<OutgoingBody>, String> {
-  let complete = match write_until_answered(&unsent.stream, unsent.bytes, answered) {
-    Ok(complete) => complete,
-    // The request failed, and its response holds the reason.
-    Err(StreamError::Closed) => false,
-    Err(e) => return Err(format!("write: {}", stream_error(&e))),
-  };
-  let Unsent { stream, body, .. } = unsent;
-  drop(stream);
-  if !complete {
-    return Ok(Some(body));
+  /// Waits until the host has room or the server has answered. False when only the answer is there.
+  fn wait_for_room(&self, answered: &Pollable) -> bool {
+    poll(&[&self.stream.subscribe(), answered]).contains(&0)
   }
-  finish_body(body)?;
-  Ok(None)
 }
 
-/// Whether the host took every byte before the server answered.
-fn write_until_answered(stream: &OutputStream, mut bytes: &[u8], answered: &Pollable) -> Result<bool, StreamError> {
-  let writable = stream.subscribe();
-  while !bytes.is_empty() {
-    if !poll(&[&writable, answered]).contains(&0) {
-      return Ok(false);
+impl RequestBody for HostBody {
+  fn check_write(&self) -> Result<u64, WriteError> {
+    Ok(self.stream.check_write()?)
+  }
+  fn write(&self, bytes: &[u8]) -> Result<(), WriteError> {
+    Ok(self.stream.write(bytes)?)
+  }
+  fn flush(&self) -> Result<(), WriteError> {
+    Ok(self.stream.flush()?)
+  }
+  fn finish(self) -> Result<(), String> {
+    let Self { stream, body } = self;
+    drop(stream);
+    OutgoingBody::finish(body, None).map_err(|e| format!("body.finish: {e:?}"))
+  }
+}
+
+impl From<StreamError> for WriteError {
+  fn from(error: StreamError) -> Self {
+    match error {
+      StreamError::Closed => Self::Closed,
+      StreamError::LastOperationFailed(e) => Self::Failed(e.to_debug_string()),
     }
-    bytes = write_ready(stream, bytes)?;
-  }
-  Ok(true)
-}
-
-/// Writes until the host has no room. Returns what is left.
-fn write_ready<'a>(stream: &OutputStream, mut bytes: &'a [u8]) -> Result<&'a [u8], StreamError> {
-  while !bytes.is_empty() {
-    let room = usize::try_from(stream.check_write()?).unwrap_or(usize::MAX);
-    if room == 0 {
-      break;
-    }
-    let (chunk, rest) = bytes.split_at(room.min(bytes.len()));
-    stream.write(chunk)?;
-    stream.flush()?;
-    bytes = rest;
-  }
-  Ok(bytes)
-}
-
-fn finish_body(body: OutgoingBody) -> Result<(), String> {
-  OutgoingBody::finish(body, None).map_err(|e| format!("body.finish: {e:?}"))
-}
-
-fn stream_error(error: &StreamError) -> String {
-  match error {
-    StreamError::LastOperationFailed(e) => e.to_debug_string(),
-    StreamError::Closed => "the stream is closed".to_string(),
   }
 }

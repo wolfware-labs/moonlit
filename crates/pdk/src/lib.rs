@@ -187,6 +187,9 @@ pub mod config;
 mod context;
 pub use context::{Context, Host, LogLevel};
 
+#[cfg(any(target_arch = "wasm32", test))]
+mod upload;
+
 #[cfg(target_arch = "wasm32")]
 mod real_host;
 #[cfg(target_arch = "wasm32")]
