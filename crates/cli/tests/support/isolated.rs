@@ -30,6 +30,13 @@ pub fn moonlit_process() -> (std::process::Command, TempDir) {
   (command, dirs)
 }
 
+/// Keep the port reserved without listening until the command exits.
+pub fn refusing_socket() -> tokio::net::TcpSocket {
+  let socket = tokio::net::TcpSocket::new_v4().unwrap();
+  socket.bind(([127, 0, 0, 1], 0).into()).unwrap();
+  socket
+}
+
 const LIMIT: Duration = Duration::from_secs(120);
 
 /// A spawned `moonlit` that must end within [`LIMIT`]. Dropping it kills the process.

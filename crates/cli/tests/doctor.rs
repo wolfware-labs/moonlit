@@ -478,10 +478,8 @@ async fn doctor_leaves_a_digest_pinned_plugin_alone_and_says_how_to_move_it() {
 
 #[test]
 fn doctor_exits_3_when_the_plugin_url_cannot_be_reached() {
-  let port = {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    listener.local_addr().unwrap().port()
-  };
+  let socket = isolated::refusing_socket();
+  let port = socket.local_addr().unwrap().port();
   let plugins = [
     entry("test-plugin", &format!("oci://127.0.0.1:{port}/acme/test-plugin:0.3.0"), ""),
     entry("granted", &fixture_url("test_plugin.wasm"), ""),
@@ -502,10 +500,8 @@ fn doctor_exits_3_when_the_plugin_url_cannot_be_reached() {
 
 #[test]
 fn doctor_reports_an_unreachable_direct_url_and_fixes_the_rest() {
-  let port = {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    listener.local_addr().unwrap().port()
-  };
+  let socket = isolated::refusing_socket();
+  let port = socket.local_addr().unwrap().port();
   let plugins = [
     entry("test-plugin", &format!("http://127.0.0.1:{port}/plugin.wasm"), ""),
     entry("granted", &fixture_url("test_plugin.wasm"), ""),
