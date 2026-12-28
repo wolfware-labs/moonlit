@@ -136,6 +136,31 @@ fn inspect_suggests_a_cli_upgrade_for_a_newer_contract() {
 }
 
 #[test]
+fn inspect_reports_a_component_with_the_plugin_contract_but_no_exports() {
+  let dir = tempfile::tempdir().unwrap();
+  let bytes = fixture_bytes("test_plugin.wasm");
+  let imports_only = wasmparser::Parser::new(0)
+    .parse_all(&bytes)
+    .find_map(|payload| {
+      let wasmparser::Payload::ComponentImportSection(imports) = payload.unwrap() else {
+        return None;
+      };
+      let component = &bytes[..usize::try_from(imports.range().end).unwrap()];
+      moonlit_engine::plugin::world::check(component).is_ok().then_some(component)
+    })
+    .expect("the fixture imports a supported plugin contract");
+  let path = write(dir.path(), "no-exports.wasm", imports_only);
+  moonlit()
+    .args(["plugin", "inspect"])
+    .arg(&path)
+    .assert()
+    .code(3)
+    .stderr(contains(
+      "error: failed to instantiate component: failed to instantiate plugin component:",
+    ));
+}
+
+#[test]
 fn inspect_pretty_prints_the_description() {
   moonlit()
     .args(["plugin", "inspect", "--output", "pretty"])

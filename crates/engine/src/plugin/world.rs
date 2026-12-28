@@ -177,7 +177,11 @@ mod tests {
       .to_string();
       assert!(message.ends_with(" — upgrade the CLI"), "{message}");
     }
-    for found in [Some("moonlit:plugin@0.3.0".to_string()), None] {
+    for found in [
+      Some("moonlit:plugin@0.3.0".to_string()),
+      Some("moonlit:plugin@unknown".to_string()),
+      None,
+    ] {
       let message = WorldMismatch { found }.to_string();
       assert!(!message.contains("upgrade the CLI"), "{message}");
     }
