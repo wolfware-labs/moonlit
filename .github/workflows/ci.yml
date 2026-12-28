@@ -24,6 +24,14 @@ jobs:
       CARGO_PROFILE_TEST_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      - name: released plugin contracts are unchanged
+        run: |
+          git diff --exit-code --name-only --no-renames --diff-filter=MT HEAD^1 HEAD -- crates/engine/tests/fixtures/contracts || {
+            echo "::error::A recorded plugin contract was edited, or the base commit is missing. A recorded version never changes: restore the file and give the change a new contract version."
+            exit 1
+          }
       - name: Cache cargo
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
