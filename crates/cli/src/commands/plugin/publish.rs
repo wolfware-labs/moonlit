@@ -60,11 +60,7 @@ pub async fn run(output: Option<OutputMode>, args: PluginPublishArgs) -> i32 {
     }
   };
 
-  let LoadedComponent {
-    world,
-    meta,
-    middlewares,
-  } = match load_component(&file.display().to_string(), &bytes).await {
+  let LoadedComponent { meta, middlewares, .. } = match load_component(&file.display().to_string(), &bytes).await {
     Ok(component) => component,
     Err(code) => return code,
   };
@@ -75,7 +71,6 @@ pub async fn run(output: Option<OutputMode>, args: PluginPublishArgs) -> i32 {
     .and_then(|t| sdk_version_from_lock(&t));
 
   let publish_meta = PluginArtifactMetadata {
-    world,
     plugin_name: meta.name.clone(),
     version: meta.version.clone(),
     description: meta.description.clone(),

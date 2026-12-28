@@ -1,6 +1,5 @@
 use moonlit_engine::plugin::permissions::{DeclaredPermission, grants_for};
-use moonlit_engine::plugin::publish::PLUGIN_WORLD;
-use moonlit_engine::plugin::world::{WorldMismatch, supports};
+use moonlit_engine::plugin::world::{PLUGIN_WORLD, WorldMismatch, supports};
 use moonlit_engine::registry::{RegistryClient, VerificationStatus, VersionDetail, VersionRule};
 use moonlit_engine::scheme::strip_scheme;
 

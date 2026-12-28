@@ -1,12 +1,12 @@
 use crate::plugin::permissions::DeclaredPermission;
 use crate::plugin::resolver::oci::CONFIG_MEDIA_TYPE;
+use crate::plugin::world::{self, WorldError};
 use oci_client::client::{Config, ImageLayer};
 use oci_client::manifest::OciImageManifest;
 use std::collections::BTreeMap;
 
 const ARTIFACT_TYPE: &str = "application/vnd.wasm.component.v1+wasm";
 pub const LAYER_MEDIA_TYPE: &str = "application/wasm";
-pub const PLUGIN_WORLD: &str = "moonlit:plugin@0.4.0";
 
 #[must_use = "an assembled artifact does nothing until it is pushed"]
 pub struct PluginArtifact {
@@ -17,7 +17,6 @@ pub struct PluginArtifact {
 
 #[derive(Debug, Clone)]
 pub struct PluginArtifactMetadata {
-  pub world: String,
   pub plugin_name: String,
   pub version: String,
   pub description: String,
@@ -29,12 +28,15 @@ pub struct PluginArtifactMetadata {
 }
 
 impl PluginArtifact {
-  pub fn assemble(wasm: &[u8], meta: &PluginArtifactMetadata) -> PluginArtifact {
+  /// Labels the artifact with the contract the component was built for.
+  /// Refuses a component whose contract this engine does not support.
+  pub fn assemble(wasm: &[u8], meta: &PluginArtifactMetadata) -> Result<PluginArtifact, WorldError> {
+    let world = world::check(wasm)?;
     let layer = ImageLayer::new(wasm.to_vec(), LAYER_MEDIA_TYPE.to_string(), None);
     let layer_digest = layer.sha256_digest();
 
     let mut moonlit = serde_json::Map::new();
-    moonlit.insert("world".into(), meta.world.clone().into());
+    moonlit.insert("world".into(), world.into());
     moonlit.insert("middlewares".into(), serde_json::Value::from(meta.middlewares.clone()));
     moonlit.insert(
       "permissions".into(),
@@ -53,7 +55,7 @@ impl PluginArtifact {
     let annotations = Self::build_annotations(meta);
     let mut manifest = OciImageManifest::build(std::slice::from_ref(&layer), &config, Some(annotations));
     manifest.artifact_type = Some(ARTIFACT_TYPE.to_string());
-    Self { config, layer, manifest }
+    Ok(Self { config, layer, manifest })
   }
 
   #[must_use]
@@ -79,10 +81,10 @@ impl PluginArtifact {
 pub(crate) mod tests {
   use super::*;
   use crate::plugin::permissions::{DeclaredPermission, PermissionKind};
+  use crate::plugin::world::tests::component_importing;
 
   pub(crate) fn metadata() -> PluginArtifactMetadata {
     PluginArtifactMetadata {
-      world: "moonlit:plugin@0.4.7".into(),
       plugin_name: "git".into(),
       version: "2.0.0".into(),
       description: "Git plugin".into(),
@@ -101,7 +103,8 @@ pub(crate) mod tests {
 
   #[test]
   fn artifact_config_carries_permissions() {
-    let PluginArtifact { config, .. } = PluginArtifact::assemble(b"\0asm", &metadata());
+    let wasm = component_importing(&["0.4.0"]);
+    let PluginArtifact { config, .. } = PluginArtifact::assemble(&wasm, &metadata()).unwrap();
     let cfg: serde_json::Value = serde_json::from_slice(&config.data).unwrap();
     assert_eq!(cfg["moonlit"]["permissions"][0]["kind"], "network");
     assert_eq!(
@@ -117,15 +120,16 @@ pub(crate) mod tests {
 
   #[test]
   fn assemble_builds_config_layer_and_manifest() {
-    let PluginArtifact { config, layer, manifest } = PluginArtifact::assemble(b"\0asm-body", &metadata());
+    let wasm = component_importing(&["0.4.0"]);
+    let PluginArtifact { config, layer, manifest } = PluginArtifact::assemble(&wasm, &metadata()).unwrap();
 
     assert_eq!(config.media_type, CONFIG_MEDIA_TYPE);
     assert_eq!(layer.media_type, LAYER_MEDIA_TYPE);
-    assert_eq!(layer.data.as_ref(), b"\0asm-body");
+    assert_eq!(layer.data.as_ref(), wasm.as_slice());
     assert_eq!(manifest.artifact_type.as_deref(), Some(ARTIFACT_TYPE));
 
     let cfg: serde_json::Value = serde_json::from_slice(&config.data).unwrap();
-    assert_eq!(cfg["moonlit"]["world"], "moonlit:plugin@0.4.7");
+    assert_eq!(cfg["moonlit"]["world"], "moonlit:plugin@0.4.0");
     assert_eq!(cfg["moonlit"]["middlewares"], serde_json::json!(["build", "test"]));
     assert_eq!(cfg["moonlit"]["sdkVersion"], "0.1.0");
     assert!(cfg["layerDigests"][0].as_str().unwrap().starts_with("sha256:"));
@@ -140,6 +144,26 @@ pub(crate) mod tests {
   }
 
   #[test]
+  fn assemble_refuses_a_component_without_a_supported_contract() {
+    for (wasm, expected) in [
+      (component_importing(&["0.3.0"]), Some("moonlit:plugin@0.3.0")),
+      (component_importing(&["0.5.0"]), Some("moonlit:plugin@0.5.0")),
+      (component_importing(&["0.4.0", "0.3.0"]), Some("moonlit:plugin@0.3.0")),
+      (wat::parse_str("(component)").unwrap(), None),
+    ] {
+      let error = PluginArtifact::assemble(&wasm, &metadata()).err();
+      let Some(WorldError::Mismatch(mismatch)) = error else {
+        panic!("expected a contract mismatch for {expected:?}, got {error:?}");
+      };
+      assert_eq!(mismatch.found.as_deref(), expected);
+    }
+    assert!(matches!(
+      PluginArtifact::assemble(b"not wasm", &metadata()).err(),
+      Some(WorldError::Load(_))
+    ));
+  }
+
+  #[test]
   fn assemble_omits_sdk_version_and_optional_annotations_when_absent() {
     let m = PluginArtifactMetadata {
       description: String::new(),
@@ -148,7 +172,8 @@ pub(crate) mod tests {
       sdk_version: None,
       ..metadata()
     };
-    let PluginArtifact { config, manifest, .. } = PluginArtifact::assemble(b"\0asm", &m);
+    let wasm = component_importing(&["0.4.0"]);
+    let PluginArtifact { config, manifest, .. } = PluginArtifact::assemble(&wasm, &m).unwrap();
     let cfg: serde_json::Value = serde_json::from_slice(&config.data).unwrap();
     assert!(cfg["moonlit"].get("sdkVersion").is_none());
     let ann = manifest.annotations.unwrap();

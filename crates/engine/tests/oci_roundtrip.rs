@@ -1,5 +1,5 @@
 use moonlit_engine::cache::{Cache, SystemClock};
-use moonlit_engine::plugin::publish::{PLUGIN_WORLD, PluginArtifactMetadata, new_push_client, publish_plugin};
+use moonlit_engine::plugin::publish::{PluginArtifactMetadata, new_push_client, publish_plugin};
 use moonlit_engine::plugin::resolver::{PluginSource, ResolveOptions, resolve};
 
 #[tokio::test]
@@ -13,7 +13,6 @@ async fn publish_then_pull_roundtrips() {
   let wasm = include_bytes!("fixtures/pdk_sample.wasm").to_vec();
   let raw_ref = format!("{host}/moonlit-test/sample:0.0.1");
   let meta = PluginArtifactMetadata {
-    world: PLUGIN_WORLD.into(),
     plugin_name: "sample".into(),
     version: "0.0.1".into(),
     description: "roundtrip fixture".into(),

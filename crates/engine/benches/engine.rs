@@ -12,8 +12,8 @@ use moonlit_engine::pipeline::manifest::PipelineManifest;
 use moonlit_engine::pipeline::{EventReceiver, Pipeline, PipelineEvent, PipelineOptions, event_channel};
 use moonlit_engine::plugin::host::{HostEventSink, NullSink, ReleaseContext, drive_relative, load_machine_trust};
 use moonlit_engine::plugin::permissions::{DeclaredPermission, PermissionKind, uncovered_required};
-use moonlit_engine::plugin::publish::{PLUGIN_WORLD, PluginArtifact, PluginArtifactMetadata};
-use moonlit_engine::plugin::world::{check, supports};
+use moonlit_engine::plugin::publish::{PluginArtifact, PluginArtifactMetadata};
+use moonlit_engine::plugin::world::{PLUGIN_WORLD, check, supports};
 use moonlit_engine::plugin::{Plugin, PluginInstance, PluginInstanceConfig};
 use tokio::runtime::{Builder, Runtime};
 use tokio::task::JoinHandle;
@@ -303,7 +303,6 @@ fn check_plugin_contract(c: &mut Criterion) {
 
 fn assemble_plugin_artifact(c: &mut Criterion) {
   let meta = PluginArtifactMetadata {
-    world: PLUGIN_WORLD.to_string(),
     plugin_name: "test-plugin".to_string(),
     version: "0.1.0".to_string(),
     description: "benchmark".to_string(),
@@ -313,9 +312,9 @@ fn assemble_plugin_artifact(c: &mut Criterion) {
     sdk_version: Some("0.3.0".to_string()),
     permissions: vec![declaration(PermissionKind::Network, &["api.example.com"], false)],
   };
-  c.bench_function("assemble_plugin_artifact", |b| {
-    b.iter(|| PluginArtifact::assemble(black_box(FIXTURE), black_box(&meta)));
-  });
+  let assemble = || PluginArtifact::assemble(black_box(FIXTURE), black_box(&meta));
+  assert!(assemble().is_ok());
+  c.bench_function("assemble_plugin_artifact", |b| b.iter(assemble));
 }
 
 /// How many of a name, a drive-relative and a rooted program `drive_relative` flags, as Windows and as another host.

@@ -90,9 +90,9 @@ pub async fn publish_plugin<C: PushClient>(
   let reference: Reference = raw_ref
     .parse()
     .map_err(|e| PublishError::InvalidReference(format!("'{raw_ref}': {e}")))?;
+  let artifact = PluginArtifact::assemble(&wasm, &meta)?;
   let auth = resolve_auth(reference.registry(), home);
   let size = wasm.len() as u64;
-  let artifact = PluginArtifact::assemble(&wasm, &meta);
   let response = client.push(&reference, &auth, &artifact).await?;
   let digest = digest_from_url(&response.manifest_url).unwrap_or_else(|| "unknown".to_string());
   Ok(PublishOutcome {
@@ -114,6 +114,8 @@ mod tests {
   use crate::plugin::artifact::LAYER_MEDIA_TYPE;
   use crate::plugin::artifact::tests::metadata;
   use crate::plugin::resolver::oci::CONFIG_MEDIA_TYPE;
+  use crate::plugin::world::WorldError;
+  use crate::plugin::world::tests::component_importing;
 
   enum MockOutcome {
     Ok { manifest_url: String },
@@ -166,26 +168,39 @@ mod tests {
         manifest_url: "https://reg/v2/w/git/manifests/sha256:abc123".into(),
       },
     };
-    let outcome = publish_plugin(
-      "reg.example.com/w/git:2.0.0",
-      b"\0asm-body".to_vec(),
-      metadata(),
-      home.path(),
-      &client,
-    )
-    .await
-    .unwrap();
+    let wasm = component_importing(&["0.4.0"]);
+    let outcome = publish_plugin("reg.example.com/w/git:2.0.0", wasm.clone(), metadata(), home.path(), &client)
+      .await
+      .unwrap();
 
     assert_eq!(outcome.reference, "oci://reg.example.com/w/git:2.0.0");
     assert_eq!(outcome.digest, "sha256:abc123");
-    assert_eq!(outcome.size, 9);
+    assert_eq!(outcome.size, wasm.len() as u64);
 
     let seen = client.seen.lock().unwrap().take().unwrap();
     assert_eq!(seen.layer_media, LAYER_MEDIA_TYPE);
-    assert_eq!(seen.layer_data, b"\0asm-body");
+    assert_eq!(seen.layer_data, wasm);
     assert_eq!(seen.config_media, CONFIG_MEDIA_TYPE);
     assert_eq!(seen.artifact_type.as_deref(), Some("application/vnd.wasm.component.v1+wasm"));
-    assert_eq!(seen.config_json["moonlit"]["world"], "moonlit:plugin@0.4.7");
+    assert_eq!(seen.config_json["moonlit"]["world"], "moonlit:plugin@0.4.0");
+  }
+
+  #[tokio::test]
+  async fn publish_refuses_an_unsupported_contract_before_pushing() {
+    let home = tempfile::tempdir().unwrap();
+    let client = MockPush {
+      seen: std::sync::Mutex::new(None),
+      outcome: MockOutcome::Ok {
+        manifest_url: "sha256:x".into(),
+      },
+    };
+    let wasm = component_importing(&["0.3.0"]);
+    let result = publish_plugin("reg/w/git:1", wasm, metadata(), home.path(), &client).await;
+    assert!(
+      matches!(result, Err(PublishError::Contract(WorldError::Mismatch(_)))),
+      "{result:?}"
+    );
+    assert!(client.seen.lock().unwrap().is_none());
   }
 
   #[tokio::test]
@@ -195,7 +210,8 @@ mod tests {
       seen: std::sync::Mutex::new(None),
       outcome: MockOutcome::Auth,
     };
-    let result = publish_plugin("reg/w/git:1", b"\0asm".to_vec(), metadata(), home.path(), &client).await;
+    let wasm = component_importing(&["0.4.0"]);
+    let result = publish_plugin("reg/w/git:1", wasm, metadata(), home.path(), &client).await;
     assert!(matches!(result, Err(PublishError::Auth(_))), "{result:?}");
   }
 
@@ -257,9 +273,11 @@ mod tests {
       .await;
     let home = tempfile::tempdir().unwrap();
 
+    let wasm = component_importing(&["0.4.0"]);
+    let size = wasm.len() as u64;
     let outcome = publish_plugin(
       &format!("{host}/w/git:2.0.0"),
-      b"\0asm-body".to_vec(),
+      wasm,
       metadata(),
       home.path(),
       &OciPushClient::with_plain_http_for(&host),
@@ -269,7 +287,7 @@ mod tests {
 
     assert_eq!(outcome.reference, format!("oci://{host}/w/git:2.0.0"));
     assert_eq!(outcome.digest, "sha256:feed");
-    assert_eq!(outcome.size, 9);
+    assert_eq!(outcome.size, size);
   }
 
   #[tokio::test]
@@ -333,7 +351,7 @@ mod tests {
 
     let outcome = publish_plugin(
       &format!("{host}/w/git:2.0.0"),
-      b"\0asm-body".to_vec(),
+      component_importing(&["0.4.0"]),
       metadata(),
       home.path(),
       &OciPushClient::with_plain_http_for(&host),
@@ -355,7 +373,7 @@ mod tests {
     let home = tempfile::tempdir().unwrap();
     publish_plugin(
       &format!("{host}/w/git:2.0.0"),
-      b"\0asm".to_vec(),
+      component_importing(&["0.4.0"]),
       metadata(),
       home.path(),
       &OciPushClient::with_plain_http_for(&host),

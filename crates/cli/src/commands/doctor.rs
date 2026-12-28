@@ -1,7 +1,7 @@
 use moonlit_engine::pipeline::IncompatiblePlugin;
 use moonlit_engine::pipeline::config::{Permissions, parse_config};
 use moonlit_engine::plugin::permissions::{DeclaredPermission, grant_missing, uncovered_required};
-use moonlit_engine::plugin::publish::PLUGIN_WORLD;
+use moonlit_engine::plugin::world::PLUGIN_WORLD;
 use moonlit_engine::registry::VerificationStatus;
 
 use crate::cli::{DoctorArgs, OutputMode};

@@ -1,7 +1,8 @@
 use crate::plugin::PluginError;
-use crate::plugin::artifact::PLUGIN_WORLD;
 use semver::Version;
 use wasmparser::{Parser, Payload};
+
+pub const PLUGIN_WORLD: &str = "moonlit:plugin@0.4.0";
 
 const INTERFACE_PREFIX: &str = "moonlit:plugin/";
 const WORLD_PREFIX: &str = "moonlit:plugin@";
@@ -107,7 +108,7 @@ fn interface_version(import_name: &str) -> Option<&str> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
   use super::*;
   use crate::engine::Engine;
   use std::path::Path;
@@ -116,7 +117,7 @@ mod tests {
     std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name)).unwrap()
   }
 
-  fn component_importing(versions: &[&str]) -> Vec<u8> {
+  pub(crate) fn component_importing(versions: &[&str]) -> Vec<u8> {
     let imports: Vec<String> = versions
       .iter()
       .enumerate()

@@ -1,5 +1,4 @@
-use moonlit_engine::plugin::publish::PLUGIN_WORLD;
-use moonlit_engine::plugin::world::contract_version;
+use moonlit_engine::plugin::world::{PLUGIN_WORLD, contract_version};
 use semver::Version;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};

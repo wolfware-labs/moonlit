@@ -50,7 +50,7 @@ per version in `crates/engine/tests/fixtures/contracts/`. It cannot see a new me
 an existing item, so flag one that keeps the minor version.
 
 If a PR changes the WIT package version, `PLUGIN_WORLD` in
-`crates/engine/src/plugin/artifact.rs` must move with it, a patch version adds its record,
+`crates/engine/src/plugin/world.rs` must move with it, a patch version adds its record,
 a minor version replaces the records and `test_plugin_v0_4.wasm`, and the registry must
 accept the new version in the same deploy window. Flag that explicitly.
 

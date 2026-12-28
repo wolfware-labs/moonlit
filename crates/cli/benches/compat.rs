@@ -3,8 +3,7 @@ use std::hint::black_box;
 use criterion::{Criterion, criterion_group, criterion_main};
 use moonlit::compat::{Suggestion, render, suggestions};
 use moonlit_engine::pipeline::IncompatiblePlugin;
-use moonlit_engine::plugin::publish::PLUGIN_WORLD;
-use moonlit_engine::plugin::world::{UNKNOWN_WORLD, contract_version};
+use moonlit_engine::plugin::world::{PLUGIN_WORLD, UNKNOWN_WORLD, contract_version};
 use wiremock::matchers::{body_string_contains, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 

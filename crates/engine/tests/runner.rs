@@ -15,8 +15,7 @@ use moonlit_engine::pipeline::{
   EventReceiver, EventSender, Pipeline, PipelineError, PipelineEvent, PipelineOptions, PipelineSummary, event_channel,
 };
 use moonlit_engine::plugin::host::HostEventSink;
-use moonlit_engine::plugin::publish::PLUGIN_WORLD;
-use moonlit_engine::plugin::world::{check, contract_version};
+use moonlit_engine::plugin::world::{PLUGIN_WORLD, check, contract_version};
 use pipeline::{fixture_url, manifest, opts};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
