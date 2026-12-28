@@ -25,12 +25,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: released plugin contracts are unchanged
-        env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
-          { git fetch --quiet --depth=1 origin "$BASE" &&
-            git diff --exit-code --name-only --no-renames --diff-filter=MT "$BASE" HEAD -- crates/engine/tests/fixtures/contracts; } || {
-            echo "::error::A recorded plugin contract was edited, or the base commit is missing. A recorded version never changes: restore the file and give the change a new contract version."
+          released=$(git ls-remote --tags --refs --sort=-version:refname origin 'refs/tags/moonlit-v*' | awk 'NR == 1 { print $1 }')
+          { git fetch --quiet --depth=1 origin "$released" &&
+            git diff --exit-code --name-only --no-renames --diff-filter=MT "$released" HEAD -- crates/engine/tests/fixtures/contracts; } || {
+            echo "::error::A released plugin contract was edited, or the last moonlit-v* tag could not be read. A released version never changes: restore the file and give the change a new contract version."
             exit 1
           }
       - name: Cache cargo
