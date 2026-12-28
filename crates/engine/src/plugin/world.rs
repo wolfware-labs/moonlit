@@ -109,6 +109,7 @@ fn interface_version(import_name: &str) -> Option<&str> {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::engine::Engine;
   use std::path::Path;
 
   fn fixture(name: &str) -> Vec<u8> {
@@ -153,6 +154,35 @@ mod tests {
       "",
     ] {
       assert!(!in_range(world, "moonlit:plugin@0.4.2"), "{world}");
+    }
+  }
+
+  /// The range holds only because wasmtime links an import to a later patch version of the same minor version.
+  #[test]
+  fn wasmtime_links_an_earlier_patch_and_no_other_minor_version() {
+    let engine = Engine::try_default().unwrap();
+    let mut linker = engine.new_linker::<()>();
+    linker
+      .instance("moonlit:plugin/host@0.4.2")
+      .unwrap()
+      .func_wrap("ping", |_, (): ()| Ok(()))
+      .unwrap();
+
+    for (version, links) in [
+      ("0.4.0", true),
+      ("0.4.1", true),
+      ("0.4.2", true),
+      ("0.3.0", false),
+      ("0.5.0", false),
+    ] {
+      let text = format!(r#"(component (import "moonlit:plugin/host@{version}" (instance (export "ping" (func)))))"#);
+      let component = engine.load_component(&wat::parse_str(text).unwrap()).unwrap();
+      assert_eq!(linker.instantiate_pre(&component).is_ok(), links, "wasmtime, {version}");
+      assert_eq!(
+        in_range(&format!("moonlit:plugin@{version}"), "moonlit:plugin@0.4.2"),
+        links,
+        "in_range, {version}"
+      );
     }
   }
 
