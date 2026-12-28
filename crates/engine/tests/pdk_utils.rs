@@ -248,11 +248,13 @@ async fn a_large_body_to_a_denied_host_reports_the_denial() {
 async fn a_large_body_reports_a_refused_connection() {
   let mut plugin = instance(cfg(perms(vec!["127.0.0.1"], vec![]), vec![])).await;
   // Nothing listens on port 1.
-  let config = serde_json::json!({ "url": "http://127.0.0.1:1/upload", "size": 3 * 1024 * 1024 });
-  let result = post(&mut plugin, &config).await;
-  assert!(!result.successful, "{result:?}");
-  let message = result.error_message.unwrap();
-  assert!(message.contains("ConnectionRefused"), "{message}");
+  for size in [2 * 1024 * 1024, 3 * 1024 * 1024] {
+    let config = serde_json::json!({ "url": "http://127.0.0.1:1/upload", "size": size });
+    let result = post(&mut plugin, &config).await;
+    assert!(!result.successful, "{size} bytes: {result:?}");
+    let message = result.error_message.unwrap();
+    assert!(message.contains("ConnectionRefused"), "{size} bytes: {message}");
+  }
 }
 
 #[tokio::test(flavor = "multi_thread")]

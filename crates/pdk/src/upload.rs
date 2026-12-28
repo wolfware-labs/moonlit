@@ -2,6 +2,17 @@
 //!
 //! [`RequestBody`] stands for the host's body, so native tests can run these rules against one that loses what was not
 //! flushed. The real one is `HostBody` in `real_host.rs`.
+//!
+//! Once the request is on its way:
+//!
+//! | Bytes left | The host | The kit |
+//! |---|---|---|
+//! | yes | has room, whether or not the server has answered | writes |
+//! | yes | has no room, and the server has answered | keeps the body until the answer is read |
+//! | yes | closed the stream | keeps the body; the response says why |
+//! | no | has done the last flush | ends the body |
+//! | no | has not done the last flush, and the server has answered | keeps the body until the answer is read |
+//! | no | closed the stream | ends the body; the response says how the request went |
 
 use std::fmt;
 
@@ -46,14 +57,14 @@ pub fn buffer_body<B: RequestBody>(body: B, mut bytes: &[u8]) -> Result<Option<U
   Ok(None)
 }
 
-/// Sends the rest of the body of a request that is on its way. `wait_for_room` returns false once the server has answered.
-/// Returns the body when the server answered before taking all of it: dropping it closes the connection, so the caller
-/// keeps it until it has read the answer.
+/// Sends the rest of the body of a request that is on its way. `wait_for_room` returns false when the server has answered
+/// and the host has no room. Returns the body when it is not ended: dropping it closes the connection, so the caller keeps
+/// it until it has read the answer.
 pub fn send_rest<B: RequestBody>(unsent: Unsent<'_, B>, wait_for_room: impl Fn(&B) -> bool) -> Result<Option<B>, String> {
   let Unsent { body, mut bytes } = unsent;
   match write_until_answered(&body, &mut bytes, wait_for_room) {
     Ok(true) => body.finish().map(|()| None),
-    // Closed with nothing left to write: the host needs no more of the body.
+    // Closed with nothing left to write: the last flush can no longer end, and only the response knows how it went.
     Err(WriteError::Closed) if bytes.is_empty() => body.finish().map(|()| None),
     // Closed with bytes left: the request failed, and its response holds the reason.
     Ok(false) | Err(WriteError::Closed) => Ok(Some(body)),
@@ -61,7 +72,7 @@ pub fn send_rest<B: RequestBody>(unsent: Unsent<'_, B>, wait_for_room: impl Fn(&
   }
 }
 
-/// Whether the host took every byte before the server answered.
+/// Whether the host took every byte and completed the last flush.
 fn write_until_answered<B: RequestBody>(
   body: &B,
   bytes: &mut &[u8],
@@ -127,6 +138,10 @@ mod tests {
       self.in_flight.borrow().len() < self.slots
     }
 
+    fn take_all(&self) {
+      self.received.borrow_mut().extend(self.in_flight.take().into_iter().flatten());
+    }
+
     /// What the running request does while the kit waits.
     fn take_one(&self) -> bool {
       let chunk = self
@@ -156,16 +171,16 @@ mod tests {
     }
     fn flush(&self) -> Result<(), WriteError> {
       self.0.in_flight.borrow_mut().push_back(self.0.unflushed.take());
-      self.0.flush_fails.take().map_or(Ok(()), Err)
+      let closed = self.0.flush_fails.take();
+      if closed.is_some() {
+        self.0.take_all();
+      }
+      closed.map_or(Ok(()), Err)
     }
     /// Loses what is not flushed.
     fn finish(self) -> Result<(), String> {
       if self.0.has_room() {
-        self
-          .0
-          .received
-          .borrow_mut()
-          .extend(self.0.in_flight.take().into_iter().flatten());
+        self.0.take_all();
       }
       self.0.finished.set(true);
       Ok(())
@@ -195,8 +210,10 @@ mod tests {
   #[test]
   fn a_body_the_host_has_flushed_ends_before_the_request() {
     let host = FakeHost::new(2);
-    assert!(buffer_body(FakeBody(&host), &pattern(CHUNK)).unwrap().is_none());
+    let bytes = pattern(CHUNK);
+    assert!(buffer_body(FakeBody(&host), &bytes).unwrap().is_none());
     assert!(host.finished.get());
+    assert_eq!(*host.received.borrow(), bytes);
   }
 
   #[test]
@@ -240,6 +257,7 @@ mod tests {
       });
       assert!(unfinished.unwrap().is_none(), "{size} bytes");
       assert!(host.finished.get(), "{size} bytes");
+      assert_eq!(*host.received.borrow(), bytes, "{size} bytes");
     }
   }
 

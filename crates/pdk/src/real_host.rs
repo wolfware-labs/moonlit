@@ -187,7 +187,8 @@ impl HostBody {
     Ok(Self { stream, body })
   }
 
-  /// Waits until the host has room or the server has answered. False when only the answer is there.
+  /// Waits until the host has room or the server has answered. Room wins when both are there: a server may answer first and
+  /// still read the body.
   fn wait_for_room(&self, answered: &Pollable) -> bool {
     poll(&[&self.stream.subscribe(), answered]).contains(&0)
   }
