@@ -21,7 +21,7 @@ unused_async_trait_impl = "allow"
 
 [workspace.dependencies]
 wit-parser = "0.264.0"
-wit-bindgen = "0.62.0"
+wit-bindgen = "0.64.1"
 saphyr-parser = "=0.0.12"
 miette = "7.6"
 thiserror = "2.0"
