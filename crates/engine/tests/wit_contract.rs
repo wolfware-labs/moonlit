@@ -1,8 +1,9 @@
 use moonlit_engine::plugin::publish::PLUGIN_WORLD;
 use moonlit_engine::plugin::world::contract_version;
 use semver::Version;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use wit_component::semver_check;
+use wit_component::{WitPrinter, semver_check};
 use wit_parser::{PackageId, Resolve, TypeDefKind, WorldId, WorldItem, WorldKey};
 
 fn load() -> (Resolve, PackageId, WorldId) {
@@ -191,10 +192,202 @@ fn the_host_world_matches_the_plugin_world() {
   }
 }
 
-/// The shipped contract beside one recorded version of it, as the `plugin` worlds (recorded, shipped) of one `Resolve`.
+/// A contract as WIT text without docs, version or source order, so two equal contracts have the same text.
+fn contract_text(resolve: &Resolve, package: PackageId) -> String {
+  let mut resolve = resolve.clone();
+  let contract = &mut resolve.packages[package];
+  contract.name.version = None;
+  contract.worlds.retain(|name, _| name == "plugin");
+  contract.interfaces.sort_keys();
+  let world = contract.worlds["plugin"];
+  for &id in contract.interfaces.values() {
+    resolve.interfaces[id].types.sort_keys();
+    resolve.interfaces[id].functions.sort_keys();
+  }
+  let mut imports = std::mem::take(&mut resolve.worlds[world].imports);
+  imports.sort_by_cached_key(|key, _| resolve.name_world_key(key));
+  resolve.worlds[world].imports = imports;
+  let mut exports = std::mem::take(&mut resolve.worlds[world].exports);
+  exports.sort_by_cached_key(|key, _| resolve.name_world_key(key));
+  resolve.worlds[world].exports = exports;
+  let mut printer = WitPrinter::default();
+  printer.emit_docs(false).print(&resolve, package, &[]).unwrap();
+  printer.output.to_string()
+}
+
+/// Takes out of `newer` what a patch version may add to `older`: imports, and types and functions of an interface that the
+/// `plugin` world does not export.
+fn drop_additions(resolve: &mut Resolve, older: PackageId, newer: PackageId) {
+  resolve.packages[older].name.version = None;
+  resolve.packages[newer].name.version = None;
+  let recorded = resolve.packages[older].worlds["plugin"];
+  let shipped = resolve.packages[newer].worlds["plugin"];
+
+  let mut interfaces = std::mem::take(&mut resolve.packages[newer].interfaces);
+  let original = &resolve.packages[older].interfaces;
+  interfaces.retain(|name, _| original.contains_key(name));
+  for (name, &id) in &interfaces {
+    if resolve.worlds[shipped].exports.contains_key(&WorldKey::Interface(id)) {
+      continue;
+    }
+    let mut types = std::mem::take(&mut resolve.interfaces[id].types);
+    let mut functions = std::mem::take(&mut resolve.interfaces[id].functions);
+    let previous = &resolve.interfaces[original[name]];
+    types.retain(|key, _| previous.types.contains_key(key));
+    functions.retain(|key, _| previous.functions.contains_key(key));
+    resolve.interfaces[id].types = types;
+    resolve.interfaces[id].functions = functions;
+  }
+  resolve.packages[newer].interfaces = interfaces;
+
+  let mut imports = std::mem::take(&mut resolve.worlds[shipped].imports);
+  let prior = &resolve.worlds[recorded].imports;
+  let names: BTreeSet<_> = prior.keys().map(|key| resolve.name_world_key(key)).collect();
+  let package = |item: &WorldItem| match item {
+    WorldItem::Interface { id, .. } => Some(&resolve.packages[resolve.interfaces[*id].package?].name),
+    _ => None,
+  };
+  imports.retain(|key, item| {
+    if names.contains(&resolve.name_world_key(key)) {
+      return true;
+    }
+    let Some(added) = package(item) else {
+      return false;
+    };
+    prior
+      .values()
+      .filter_map(package)
+      .any(|old| old.namespace == added.namespace && old.name == added.name && old.version != added.version)
+  });
+  resolve.worlds[shipped].imports = imports;
+}
+
+fn only_adds(resolve: &mut Resolve, older: PackageId, newer: PackageId) -> bool {
+  drop_additions(resolve, older, newer);
+  contract_text(resolve, older) == contract_text(resolve, newer)
+}
+
+fn edit(text: &str, from: &str, to: &str) -> String {
+  assert_eq!(text.matches(from).count(), 1, "expected one occurrence of {from:?}");
+  text.replace(from, to)
+}
+
+fn contract_pair(shipped: &Resolve, older: &str, newer: &str) -> (Resolve, PackageId, PackageId) {
+  let declaration = format!("package {PLUGIN_WORLD};");
+  let mut resolve = shipped.clone();
+  let older = resolve
+    .push_source("older.wit", &edit(older, &declaration, "package moonlit:plugin;"))
+    .unwrap();
+  let newer = resolve
+    .push_source("newer.wit", &edit(newer, &declaration, "package moonlit:plugin@9.9.9;"))
+    .unwrap();
+  (resolve, older, newer)
+}
+
+#[test]
+fn a_patch_version_may_only_add_imports() {
+  let (shipped, _, _) = load();
+  let wit = include_str!("../../pdk/wit/moonlit-plugin.wit");
+  let change = |from: &str, to: &str| edit(wit, from, to);
+  let log = "log: func(level: log-level, message: string);";
+  let progress = "report-progress: func(message: string);";
+  let reordered = edit(&change(progress, ""), log, &format!("{progress} {log}"));
+  let spare = change("interface host {", "interface host { record spare { a: string }");
+  let hooks = change(
+    "world plugin {",
+    "interface hooks { a: func(); } world plugin { export hooks;",
+  );
+  let more = change("world plugin {", "interface more { m: func(); } world plugin { import more;");
+  let random = "import wasi:random/random@0.2.3;";
+  let next = "
+    package wasi:random@0.2.4 {
+      interface random {
+        get-random-bytes: func(len: u64) -> list<u8>;
+        get-random-u64: func() -> u64;
+      }
+      interface extra { f: func(); }
+    }";
+  let replaced = change(random, "import wasi:random/random@0.2.4;") + next;
+  let second = change(random, &format!("{random} import wasi:random/extra@0.2.4;")) + next;
+
+  let mut wrong = Vec::new();
+  for (name, older, newer, allowed) in [
+    ("nothing changed", wit, wit.to_owned(), true),
+    (
+      "function added",
+      wit,
+      change("interface host {", "interface host { extra: func();"),
+      true,
+    ),
+    ("unused type added", wit, spare.clone(), true),
+    ("interface import added", wit, more, true),
+    ("functions reordered", wit, reordered.clone(), true),
+    ("import removed", wit, change(random, ""), false),
+    ("function removed", wit, change(log, ""), false),
+    ("resource method removed", wit, change("kill: func();", ""), false),
+    (
+      "export removed",
+      wit,
+      change("export describe: func() -> plugin-metadata;", ""),
+      false,
+    ),
+    (
+      "export added",
+      wit,
+      change("world plugin {", "world plugin { export extra: func();"),
+      false,
+    ),
+    (
+      "field added",
+      wit,
+      change("record command {", "record command { tty: bool,"),
+      false,
+    ),
+    ("field removed", wit, change("step-name: string,", ""), false),
+    ("case added", wit, change("warn, error }", "warn, error, fatal }"), false),
+    ("case removed", wit, change("warn, error }", "warn }"), false),
+    (
+      "parameter renamed",
+      wit,
+      change(progress, "report-progress: func(text: string);"),
+      false,
+    ),
+    (
+      "parameter type changed",
+      wit,
+      change(progress, "report-progress: func(message: u32);"),
+      false,
+    ),
+    ("unused type removed", &spare, wit.to_owned(), false),
+    ("unused type changed", &spare, edit(&spare, "a: string }", "a: u32 }"), false),
+    (
+      "function added to an exported interface",
+      &hooks,
+      edit(&hooks, "a: func();", "a: func(); b: func();"),
+      false,
+    ),
+    ("WASI version replaced", wit, replaced, false),
+    ("second WASI version added", wit, second, false),
+  ] {
+    let (mut resolve, older, newer) = contract_pair(&shipped, older, &newer);
+    if only_adds(&mut resolve, older, newer) != allowed {
+      wrong.push(name);
+    }
+  }
+  assert!(wrong.is_empty(), "wrong patch decisions: {wrong:?}");
+
+  let unchanged = |text: &str| {
+    let (resolve, older, newer) = contract_pair(&shipped, wit, text);
+    contract_text(&resolve, older) == contract_text(&resolve, newer)
+  };
+  assert!(!unchanged(&spare), "unused type added");
+  assert!(unchanged(&reordered), "functions reordered");
+}
+
+/// The shipped contract beside one recorded version of it, as the packages (recorded, shipped) of one `Resolve`.
 /// The record drops its version, since a `Resolve` holds a package name and version once.
-fn beside_shipped(record: &Path) -> (Resolve, WorldId, WorldId) {
-  let (mut resolve, _, shipped) = load();
+fn beside_shipped(record: &Path) -> (Resolve, PackageId, PackageId) {
+  let (mut resolve, shipped, _) = load();
   let version = record.file_stem().unwrap().to_str().unwrap();
   let text = std::fs::read_to_string(record).unwrap();
   let declaration = format!("package moonlit:plugin@{version};");
@@ -203,13 +396,12 @@ fn beside_shipped(record: &Path) -> (Resolve, WorldId, WorldId) {
     "{} must declare `{declaration}`",
     record.display()
   );
-  let package = resolve
+  let recorded = resolve
     .push_source(
       &record.display().to_string(),
       &text.replace(&declaration, "package moonlit:plugin;"),
     )
     .unwrap();
-  let recorded = resolve.packages[package].worlds["plugin"];
   (resolve, recorded, shipped)
 }
 
@@ -242,10 +434,14 @@ fn every_supported_contract_version_is_recorded() {
 #[test]
 fn the_shipped_contract_only_adds_to_every_supported_version() {
   for (version, path) in records() {
-    let (resolve, recorded, shipped) = beside_shipped(&path);
-    if let Err(error) = semver_check(resolve, recorded, shipped) {
-      panic!("a plugin built for {version} no longer fits {PLUGIN_WORLD}; raise the minor version: {error:#}");
-    }
+    let (mut resolve, recorded, shipped) = beside_shipped(&path);
+    assert!(
+      only_adds(&mut resolve, recorded, shipped),
+      "{PLUGIN_WORLD} changes the contract recorded for {version}. To change it, raise the minor version.\n\
+       Recorded:\n{}\nShipped without additions:\n{}",
+      contract_text(&resolve, recorded),
+      contract_text(&resolve, shipped)
+    );
   }
 }
 
@@ -254,7 +450,11 @@ fn the_shipped_contract_only_adds_to_every_supported_version() {
 fn the_shipped_contract_adds_nothing_to_its_own_record() {
   let (version, path) = records().pop().unwrap();
   let (resolve, recorded, shipped) = beside_shipped(&path);
-  if let Err(error) = semver_check(resolve, shipped, recorded) {
-    panic!("the WIT has more than {version} recorded; raise the patch version and record it: {error:#}");
-  }
+  let recorded = contract_text(&resolve, recorded);
+  let shipped = contract_text(&resolve, shipped);
+  assert!(
+    recorded == shipped,
+    "The WIT differs from the record for {version}. To add imports, raise the patch version and record it.\n\
+     Recorded:\n{recorded}\nShipped:\n{shipped}"
+  );
 }
