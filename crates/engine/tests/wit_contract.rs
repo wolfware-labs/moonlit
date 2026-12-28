@@ -193,6 +193,13 @@ fn the_host_world_matches_the_plugin_world() {
   }
 }
 
+fn interface_of(item: &WorldItem) -> Option<InterfaceId> {
+  match item {
+    WorldItem::Interface { id, .. } => Some(*id),
+    _ => None,
+  }
+}
+
 /// The `plugin` world with every package it reaches, WASI included, so two contracts share nothing.
 struct Contract {
   resolve: Resolve,
@@ -226,12 +233,7 @@ impl Contract {
   fn interfaces(&self) -> BTreeSet<InterfaceId> {
     let world = &self.resolve.worlds[self.world()];
     let items = world.imports.values().chain(world.exports.values());
-    items
-      .filter_map(|item| match item {
-        WorldItem::Interface { id, .. } => Some(*id),
-        _ => None,
-      })
-      .collect()
+    items.filter_map(interface_of).collect()
   }
 
   fn package_of(&self, interface: InterfaceId) -> &PackageName {
@@ -276,10 +278,11 @@ impl Contract {
     let world = self.world();
     self.resolve.packages[self.package].name.version = Some(older.version().clone());
 
+    let exports = self.resolve.worlds[world].exports.values();
+    let exported: BTreeSet<InterfaceId> = exports.filter_map(interface_of).collect();
     let known = &older.resolve.packages[older.package].interfaces;
     for (name, &id) in &self.resolve.packages[self.package].interfaces {
-      let exported = self.resolve.worlds[world].exports.contains_key(&WorldKey::Interface(id));
-      if let (Some(&before), false) = (known.get(name), exported) {
+      if let (Some(&before), false) = (known.get(name), exported.contains(&id)) {
         let before = &older.resolve.interfaces[before];
         let interface = &mut self.resolve.interfaces[id];
         interface.types.retain(|name, _| before.types.contains_key(name));
@@ -320,6 +323,12 @@ fn first_difference(recorded: &str, shipped: &str) -> String {
 fn edit(text: &str, from: &str, to: &str) -> String {
   assert_eq!(text.matches(from).count(), 1, "expected one occurrence of {from:?}");
   text.replace(from, to)
+}
+
+fn is_patch(older: &str, newer: &str) -> bool {
+  let newer = edit(newer, &format!("package {PLUGIN_WORLD};"), "package moonlit:plugin@9.9.9;");
+  let (older, newer) = (Contract::parse("older.wit", older), Contract::parse("newer.wit", &newer));
+  newer.without_additions_to(&older).text() == older.text()
 }
 
 fn wasi_cases(wit: &str) -> [(&'static str, &str, String, bool); 7] {
@@ -374,10 +383,6 @@ fn a_patch_version_may_only_add_imports() {
   let progress = "report-progress: func(message: string);";
   let reordered = edit(&change(progress, ""), log, &format!("{progress} {log}"));
   let spare = change("interface host {", "interface host { record spare { a: string }");
-  let hooks = change(
-    "world plugin {",
-    "interface hooks { a: func(); } world plugin { export hooks;",
-  );
   let more = change("world plugin {", "interface more { m: func(); } world plugin { import more;");
   let cases = [
     ("nothing changed", wit, wit.to_owned(), true),
@@ -432,20 +437,11 @@ fn a_patch_version_may_only_add_imports() {
     ),
     ("unused type removed", &spare, wit.to_owned(), false),
     ("unused type changed", &spare, edit(&spare, "a: string }", "a: u32 }"), false),
-    (
-      "function added to an exported interface",
-      &hooks,
-      edit(&hooks, "a: func();", "a: func(); b: func();"),
-      false,
-    ),
   ];
 
   let mut wrong = Vec::new();
   for (name, older, newer, allowed) in cases.into_iter().chain(wasi_cases(wit)) {
-    let older = Contract::parse("older.wit", older);
-    let newer = edit(&newer, &format!("package {PLUGIN_WORLD};"), "package moonlit:plugin@9.9.9;");
-    let newer = Contract::parse("newer.wit", &newer);
-    if (newer.without_additions_to(&older).text() == older.text()) != allowed {
+    if is_patch(older, &newer) != allowed {
       wrong.push(name);
     }
   }
@@ -455,6 +451,24 @@ fn a_patch_version_may_only_add_imports() {
   assert!(!unchanged(&spare), "unused type added");
   assert!(unchanged(&reordered), "functions reordered");
   assert!(unchanged(&wit.replace('\n', "\r\n")), "Windows line endings");
+}
+
+/// A plugin built for the older version lacks what the interface gained, whatever name the world exports it under.
+#[test]
+fn an_exported_interface_may_not_grow() {
+  let wit = Contract::shipped().text();
+  let mut wrong = Vec::new();
+  for export in ["export hooks;", "export first: hooks;"] {
+    let hooks = format!("interface hooks {{ a: func(); }} world plugin {{ {export}");
+    let older = edit(&wit, "world plugin {", &hooks);
+    for addition in ["b: func();", "type b = u32;"] {
+      let newer = edit(&older, "a: func();", &format!("a: func(); {addition}"));
+      if is_patch(&older, &newer) {
+        wrong.push(format!("{export} {addition}"));
+      }
+    }
+  }
+  assert!(wrong.is_empty(), "allowed as a patch: {wrong:?}");
 }
 
 const RECORD: &str = "cargo test -p moonlit-engine --test wit_contract record_the_shipped_contract -- --ignored";
