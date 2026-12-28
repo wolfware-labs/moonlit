@@ -24,11 +24,12 @@ jobs:
       CARGO_PROFILE_TEST_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 2
       - name: released plugin contracts are unchanged
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
-          git diff --exit-code --name-only --no-renames --diff-filter=MT HEAD^1 HEAD -- crates/engine/tests/fixtures/contracts || {
+          { git fetch --quiet --depth=1 origin "$BASE" &&
+            git diff --exit-code --name-only --no-renames --diff-filter=MT "$BASE" HEAD -- crates/engine/tests/fixtures/contracts; } || {
             echo "::error::A recorded plugin contract was edited, or the base commit is missing. A recorded version never changes: restore the file and give the change a new contract version."
             exit 1
           }
