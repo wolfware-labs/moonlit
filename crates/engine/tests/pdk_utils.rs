@@ -247,10 +247,8 @@ async fn a_large_body_to_a_denied_host_reports_the_denial() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_large_body_reports_a_refused_connection() {
   let mut plugin = instance(cfg(perms(vec!["127.0.0.1"], vec![]), vec![])).await;
-  let socket = tokio::net::TcpSocket::new_v4().unwrap();
-  socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
-  let addr = socket.local_addr().unwrap();
-  let config = serde_json::json!({ "url": format!("http://{addr}/upload"), "size": 3 * 1024 * 1024 });
+  // Nothing listens on port 1.
+  let config = serde_json::json!({ "url": "http://127.0.0.1:1/upload", "size": 3 * 1024 * 1024 });
   let result = post(&mut plugin, &config).await;
   assert!(!result.successful, "{result:?}");
   let message = result.error_message.unwrap();
