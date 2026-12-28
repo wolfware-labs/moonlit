@@ -132,9 +132,7 @@ async fn other_http_errors_are_registry_errors() {
 
 #[tokio::test]
 async fn unreachable_host_is_a_network_error() {
-  let socket = tokio::net::TcpSocket::new_v4().unwrap();
-  socket.bind(([127, 0, 0, 1], 0).into()).unwrap();
-  let url = format!("http://{}/plugin.wasm", socket.local_addr().unwrap());
+  let url = "http://127.0.0.1:1/plugin.wasm".to_string();
   let dir = tempfile::tempdir().unwrap();
 
   let err = resolve(&PluginSource::Http(url), &online(), &cache_in(&dir), None)

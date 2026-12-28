@@ -408,12 +408,10 @@ async fn update_skips_a_plugin_whose_new_version_cannot_be_fetched_and_updates_t
 #[tokio::test(flavor = "multi_thread")]
 async fn update_exits_3_and_writes_nothing_when_a_registry_cannot_be_reached() {
   let server = registry(&[("1.0.0", "pdk_sample.wasm"), ("1.0.1", "pdk_sample.wasm")]).await;
-  let socket = isolated::refusing_socket();
-  let port = socket.local_addr().unwrap().port();
   let project = Project::new(&server, "1.0.0", "");
   let release = project.release().replace(
     "\nstages:",
-    &format!("  - name: other\n    url: oci://127.0.0.1:{port}/acme/other:1.0.0\n\nstages:"),
+    "  - name: other\n    url: oci://127.0.0.1:1/acme/other:1.0.0\n\nstages:",
   );
   fs::write(project.dir.path().join("release.yml"), &release).unwrap();
 
