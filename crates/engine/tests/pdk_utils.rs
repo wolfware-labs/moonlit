@@ -72,10 +72,14 @@ enum Upload {
   StallAnswer,
 }
 
-async fn answers_early(upload: Upload) -> String {
+fn answers_early(upload: Upload) -> String {
   const HEAD: &[u8] = b"HTTP/1.1 413 Payload Too Large\r\nContent-Length: 9\r\n\r\n";
 
-  let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+  let socket = tokio::net::TcpSocket::new_v4().unwrap();
+  // Fixed, so an answer does not make room for more of the upload.
+  socket.set_recv_buffer_size(64 * 1024).unwrap();
+  socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+  let listener = socket.listen(16).unwrap();
   let addr = listener.local_addr().unwrap();
   tokio::spawn(async move {
     while let Ok((mut stream, _)) = listener.accept().await {
@@ -86,6 +90,10 @@ async fn answers_early(upload: Upload) -> String {
         }
         match upload {
           Upload::Close | Upload::Unread => {
+            if matches!(upload, Upload::Unread) {
+              // By now the kit waits for room.
+              tokio::time::sleep(Duration::from_millis(300)).await;
+            }
             let _ = stream.write_all(&[HEAD, b"too large"].concat()).await;
             if matches!(upload, Upload::Unread) {
               std::future::pending::<()>().await;
@@ -200,7 +208,7 @@ async fn a_body_of_one_chunk_is_delivered() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_small_request_keeps_an_early_answer() {
-  let url = answers_early(Upload::Close).await;
+  let url = answers_early(Upload::Close);
   let mut plugin = instance(cfg(perms(vec!["127.0.0.1"], vec![]), vec![])).await;
   for size in [0, 4096] {
     let config = serde_json::json!({ "url": url, "size": size });
@@ -277,7 +285,7 @@ async fn the_timeout_covers_the_upload() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_timeout_covers_a_stalled_response_body() {
-  let url = answers_early(Upload::StallAnswer).await;
+  let url = answers_early(Upload::StallAnswer);
   let mut plugin = instance(cfg(perms(vec!["127.0.0.1"], vec![]), vec![])).await;
   let config = serde_json::json!({ "url": url, "size": 0, "timeoutMs": 5000 });
   let result = post(&mut plugin, &config).await;
@@ -289,7 +297,7 @@ async fn the_timeout_covers_a_stalled_response_body() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_answer_ends_an_upload_the_server_does_not_read() {
-  let url = answers_early(Upload::Unread).await;
+  let url = answers_early(Upload::Unread);
   let mut plugin = instance(cfg(perms(vec!["127.0.0.1"], vec![]), vec![])).await;
   let config = serde_json::json!({ "url": url, "size": 32 * 1024 * 1024 });
   let result = post(&mut plugin, &config).await;
@@ -300,7 +308,7 @@ async fn an_answer_ends_an_upload_the_server_does_not_read() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_answer_survives_an_unfinished_upload() {
-  let url = answers_early(Upload::ReadLater).await;
+  let url = answers_early(Upload::ReadLater);
   let mut plugin = instance(cfg(perms(vec!["127.0.0.1"], vec![]), vec![])).await;
   let config = serde_json::json!({ "url": url, "size": 32 * 1024 * 1024 });
   let result = post(&mut plugin, &config).await;
@@ -369,7 +377,7 @@ async fn a_declared_content_length_is_delivered() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_answer_cut_short_is_named() {
-  let url = answers_early(Upload::CutAnswer).await;
+  let url = answers_early(Upload::CutAnswer);
   let mut plugin = instance(cfg(perms(vec!["127.0.0.1"], vec![]), vec![])).await;
   let config = serde_json::json!({ "url": url, "size": 0 });
   let result = post(&mut plugin, &config).await;
