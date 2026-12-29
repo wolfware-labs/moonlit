@@ -118,7 +118,7 @@ impl Request<'_> {
   }
   /// Sets a separate limit in milliseconds for connecting, waiting for the first response byte
   /// and each gap between bytes of the response body. The wait for the first byte includes
-  /// sending the request body. Each limit defaults to 10 minutes. None limits the whole call.
+  /// sending the request body. Each limit defaults to 10 minutes. The whole call has no limit.
   pub fn timeout_ms(mut self, ms: u64) -> Self {
     self.timeout_ms = Some(ms);
     self
