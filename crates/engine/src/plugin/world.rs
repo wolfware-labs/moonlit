@@ -196,6 +196,11 @@ pub(crate) mod tests {
   }
 
   #[test]
+  fn the_shipped_contract_is_not_newer_than_itself() {
+    assert!(!is_newer(PLUGIN_WORLD));
+  }
+
+  #[test]
   fn mismatch_suggests_upgrading_only_for_a_newer_contract() {
     let current = contract_version(PLUGIN_WORLD).unwrap();
     for version in [
