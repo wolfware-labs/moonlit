@@ -80,7 +80,7 @@ fn in_range(world: &str, newest: &str) -> bool {
 /// When the imports name several versions, returns the first one an engine at `newest` does not support, else the
 /// highest. Returns `None` when the component imports nothing from the `moonlit:plugin` package.
 fn component_world(bytes: &[u8], newest: &str) -> Result<Option<String>, PluginError> {
-  let mut found: Option<String> = None;
+  let mut highest: Option<Version> = None;
   for payload in Parser::new(0).parse_all(bytes) {
     let payload = payload.map_err(|e| PluginError::Load(e.to_string()))?;
     if let Payload::ComponentImportSection(reader) = payload {
@@ -91,14 +91,12 @@ fn component_world(bytes: &[u8], newest: &str) -> Result<Option<String>, PluginE
           if !in_range(&world, newest) {
             return Ok(Some(world));
           }
-          if found.as_deref().and_then(contract_version) < contract_version(&world) {
-            found = Some(world);
-          }
+          highest = highest.max(contract_version(&world));
         }
       }
     }
   }
-  Ok(found)
+  Ok(highest.map(|version| format!("{WORLD_PREFIX}{version}")))
 }
 
 fn interface_version(import_name: &str) -> Option<&str> {
