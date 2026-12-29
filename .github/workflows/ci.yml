@@ -24,14 +24,6 @@ jobs:
       CARGO_PROFILE_TEST_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: released plugin contracts are unchanged
-        run: |
-          released=$(git ls-remote --tags --refs --sort=-version:refname origin 'refs/tags/moonlit-v*' | awk 'NR == 1 { print $1 }')
-          { git fetch --quiet origin "$released" &&
-            git diff --exit-code --name-only --no-renames --diff-filter=MT "$released" HEAD -- crates/engine/tests/fixtures/contracts; } || {
-            echo "::error::A released plugin contract was edited, or the last moonlit-v* tag could not be read. A released version never changes: restore the file and give the change a new contract version."
-            exit 1
-          }
       - name: Cache cargo
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:

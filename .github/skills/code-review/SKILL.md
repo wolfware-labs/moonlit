@@ -46,8 +46,9 @@ package against the identifier used in published plugin metadata.
 
 The header of `crates/pdk/wit/moonlit-plugin.wit` says which contract versions the CLI
 loads and what a patch version may change. `crates/engine/tests/fixtures/contracts/`
-holds one generated file per version; CI refuses an edit to one that is in the last
-CLI release. Flag a new meaning for an existing item that keeps the minor version.
+holds one generated file per version. A released contract never changes, so flag an edit
+to a file that is already there, and a new meaning for an existing item that keeps the
+minor version.
 
 If a PR changes the WIT package version, `PLUGIN_WORLD` in
 `crates/engine/src/plugin/world.rs` must move with it, a patch version adds its record,
