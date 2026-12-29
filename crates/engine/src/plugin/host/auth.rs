@@ -63,7 +63,7 @@ mod tests {
 
   #[test]
   fn no_wildcard_matches_a_path_separator() {
-    for pattern in ["*", "**", "***", "/usr/**", "**/git", "g?t"] {
+    for pattern in ["*", "**", "***", "/usr/**", "**/git", "g?t", "g[!x]t", "g[/]t"] {
       for value in ["/bin/sh", "git/sh", "/usr/bin/git", "/tmp/evil/git", "g/t"] {
         assert!(!matches(pattern, value), "{pattern} {value}");
       }

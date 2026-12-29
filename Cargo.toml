@@ -4,7 +4,7 @@ members = ["crates/*"]
 exclude = ["fixtures/test-plugin", "fixtures/pdk-sample"]
 
 [workspace.package]
-version = "6.1.0"
+version = "6.1.1"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 authors = ["Wolfware LLC"]
@@ -22,7 +22,7 @@ unused_async_trait_impl = "allow"
 [workspace.dependencies]
 wit-parser = "0.264.0"
 wit-component = { version = "0.264.0", default-features = false, features = ["semver-check"] }
-wit-bindgen = "0.62.0"
+wit-bindgen = "0.64.1"
 saphyr-parser = "=0.0.12"
 miette = "7.6"
 thiserror = "2.0"
@@ -49,7 +49,7 @@ wasmtime = { version = "52.0.1", features = ["component-model", "async"] }
 wasmtime-wasi = { version = "52.0.1", default-features = false, features = ["p2"] }
 wasmtime-wasi-http = { version = "52.0.1", default-features = false, features = ["default-send-request", "p2"] }
 wasmparser = "0.264.0"
-rustls = { version = "0.23.45", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+rustls = { version = "0.23.46", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 rustls-platform-verifier = "0.7"
 anyhow = "1"
 hyper = "1"
