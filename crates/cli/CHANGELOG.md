@@ -2,6 +2,12 @@
 
 All notable changes to the Moonlit CLI are documented here.
 
+## [6.1.1](https://github.com/wolfware-labs/moonlit/compare/moonlit-v6.1.0...moonlit-v6.1.1) (2026-12-29)
+
+### Bug Fixes
+
+* **deps:** refresh the CLI dependencies and sample Cargo lock ([#127](https://github.com/wolfware-labs/moonlit/issues/127)) ([3800199](https://github.com/wolfware-labs/moonlit/commit/3800199b321cc2dbeb4a94548e7105c695715d55))
+
 ## [6.1.0](https://github.com/wolfware-labs/moonlit/compare/moonlit-v6.0.2...moonlit-v6.1.0) (2026-12-28)
 
 ### Features
