@@ -122,7 +122,14 @@ fn http_send_impl(req: &HttpRequestData) -> Result<HttpResponseData, String> {
     .map_err(|()| "set_path".to_string())?;
 
   let outgoing_body = request.body().map_err(|()| "body()".to_string())?;
-  let unsent = Upload::new(outgoing_body, req.body.as_deref().unwrap_or_default())?.send(None)?;
+  let unsent = match req.body.as_deref().unwrap_or_default() {
+    // Nothing to write or flush, so there is no room to wait for.
+    [] => {
+      end(outgoing_body)?;
+      None
+    }
+    bytes => Upload::new(outgoing_body, bytes)?.send(None)?,
+  };
 
   let options = if let Some(ms) = req.timeout_ms {
     let opts = RequestOptions::new();
@@ -219,13 +226,18 @@ impl<'a> Upload<'a> {
         Step::Finish => {
           let Self { stream, body, .. } = self;
           drop(stream);
-          OutgoingBody::finish(body, None).map_err(|e| format!("body.finish: {e:?}"))?;
+          end(body)?;
           return Ok(None);
         }
         Step::Leave => return Ok(Some(self)),
       }
     }
   }
+}
+
+/// Tells the host that the body is complete.
+fn end(body: OutgoingBody) -> Result<(), String> {
+  OutgoingBody::finish(body, None).map_err(|e| format!("body.finish: {e:?}"))
 }
 
 /// A closed stream is a state of the upload. Any other stream error ends it.
