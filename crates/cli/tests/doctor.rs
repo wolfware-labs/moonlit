@@ -14,8 +14,8 @@ use fixtures::{fixture_bytes, fixture_url};
 use predicates::str::contains;
 use serde_json::{Value, json};
 use tempfile::TempDir;
-use wiremock::matchers::{body_string_contains, method, path};
-use wiremock::{Mock, MockServer, ResponseTemplate};
+use wiremock::matchers::{any, body_string_contains, method, path};
+use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
 const OLD_WORLD: &str = "moonlit:plugin@0.3.0";
 const WORLD: &str = "moonlit:plugin@0.4.0";
@@ -478,12 +478,8 @@ async fn doctor_leaves_a_digest_pinned_plugin_alone_and_says_how_to_move_it() {
 
 #[test]
 fn doctor_exits_3_when_the_plugin_url_cannot_be_reached() {
-  let port = {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    listener.local_addr().unwrap().port()
-  };
   let plugins = [
-    entry("test-plugin", &format!("oci://127.0.0.1:{port}/acme/test-plugin:0.3.0"), ""),
+    entry("test-plugin", "oci://127.0.0.1:1/acme/test-plugin:0.3.0", ""),
     entry("granted", &fixture_url("test_plugin.wasm"), ""),
   ]
   .concat();
@@ -502,12 +498,8 @@ fn doctor_exits_3_when_the_plugin_url_cannot_be_reached() {
 
 #[test]
 fn doctor_reports_an_unreachable_direct_url_and_fixes_the_rest() {
-  let port = {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    listener.local_addr().unwrap().port()
-  };
   let plugins = [
-    entry("test-plugin", &format!("http://127.0.0.1:{port}/plugin.wasm"), ""),
+    entry("test-plugin", "http://127.0.0.1:1/plugin.wasm", ""),
     entry("granted", &fixture_url("test_plugin.wasm"), ""),
   ]
   .concat();
@@ -717,7 +709,7 @@ async fn doctor_reports_a_move_target_that_is_still_incompatible() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn doctor_exits_3_when_the_registry_goes_away_after_the_plugin_was_cached() {
-  let server = MockServer::builder().start().await;
+  let server = MockServer::start().await;
   mount(&server, &["query versions("], json!({ "package": { "versions": [] } })).await;
   let wasm = fixture_bytes("test_plugin_v0_3.wasm");
   oci_mock::serve_plugin(&server, "acme/test-plugin", "0.3.0", &wasm, OLD_WORLD).await;
@@ -727,7 +719,12 @@ async fn doctor_exits_3_when_the_registry_goes_away_after_the_plugin_was_cached(
     .doctor(&[])
     .code(1)
     .stdout(contains("no version of this plugin supports"));
-  drop(server);
+
+  server.reset().await;
+  Mock::given(any())
+    .respond_with_err(|_: &Request| std::io::Error::from(std::io::ErrorKind::ConnectionReset))
+    .mount(&server)
+    .await;
 
   project
     .doctor(&[])
