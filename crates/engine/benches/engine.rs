@@ -3,7 +3,7 @@ use std::hint::black_box;
 use std::sync::Arc;
 use std::time::Duration;
 
-use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
+use criterion::{BatchSize, Criterion, SamplingMode, criterion_group, criterion_main};
 use moonlit_engine::engine::config::EngineSettings;
 use moonlit_engine::engine::{CallLimits, Engine};
 use moonlit_engine::logging::LogLevel;
@@ -190,9 +190,10 @@ fn pdk_http_post(c: &mut Criterion) {
     working_directory: "/work".to_string(),
     step_name: "post".to_string(),
   };
-  for (name, size, timeout_ms) in [
-    ("pdk_http_post_4_kib", 4096, None),
-    ("pdk_http_post_8_mib", 8 * 1024 * 1024, Some(60_000)),
+  let mut group = c.benchmark_group("pdk_http_post");
+  for (name, size, timeout_ms, sampling) in [
+    ("4_kib", 4096, None, SamplingMode::Linear),
+    ("8_mib", 8 * 1024 * 1024, Some(60_000), SamplingMode::Auto),
   ] {
     let server = rt.block_on(async {
       let server = MockServer::builder().disable_request_recording().start().await;
@@ -207,7 +208,8 @@ fn pdk_http_post(c: &mut Criterion) {
     if let Some(ms) = timeout_ms {
       config["timeoutMs"] = serde_json::json!(ms);
     }
-    c.bench_function(name, |b| {
+    group.sampling_mode(sampling);
+    group.bench_function(name, |b| {
       b.iter_batched(
         || context.clone(),
         |ctx| {
@@ -235,19 +237,20 @@ fn pdk_http_post(c: &mut Criterion) {
       }
     }
   });
+  group.sampling_mode(SamplingMode::Linear);
   for (name, config, expected) in [
     (
-      "pdk_http_post_wrong_length",
+      "wrong_length",
       serde_json::json!({ "url": url, "size": 5000, "declaredLength": 100 }),
       "content-length is 100, but the body has 5000 bytes",
     ),
     (
-      "pdk_http_post_cut_answer",
+      "cut_answer",
       serde_json::json!({ "url": url, "size": 0 }),
       "body read: hyper error: error reading a body from connection",
     ),
   ] {
-    c.bench_function(name, |b| {
+    group.bench_function(name, |b| {
       b.iter_batched(
         || context.clone(),
         |ctx| {
@@ -263,6 +266,7 @@ fn pdk_http_post(c: &mut Criterion) {
       );
     });
   }
+  group.finish();
 }
 
 /// A call long enough to give its thread back a few times.
