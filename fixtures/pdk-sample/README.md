@@ -9,7 +9,8 @@ CI's `check` job builds it from source before running the tests.
 ## Regenerate the committed artifact
 
 The checked-in component uses Rust 1.97.0. Rebuild it with the same toolchain
-in the same checkout so the diff reflects source changes.
+in the same checkout and with the default Cargo home (`~/.cargo`), so the diff
+reflects source changes. The file holds both paths.
 
     rustup target add wasm32-wasip2 --toolchain 1.97.0
     cd fixtures/pdk-sample

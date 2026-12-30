@@ -164,7 +164,7 @@ struct HttpPostInput {
     url: String,
     #[serde(default = "default_method")]
     method: String,
-    size: usize,
+    size: Option<usize>,
     declared_length: Option<usize>,
     timeout_ms: Option<u64>,
 }
@@ -182,14 +182,15 @@ impl Middleware for HttpPost {
     type Input = HttpPostInput;
     type Output = HttpGetOutput;
     fn execute(&self, ctx: &Context, input: Self::Input) -> MiddlewareResult<Self::Output> {
-        let request = match input.method.as_str() {
+        let mut request = match input.method.as_str() {
             "POST" => ctx.http().post(input.url),
             "GET" => ctx.http().get(input.url),
             "PATCH" => ctx.http().patch(input.url),
             other => return MiddlewareResult::failure(format!("unsupported method: {other}")),
         };
-        let body = (0..=250).cycle().take(input.size).collect::<Vec<u8>>();
-        let mut request = request.body_bytes(body);
+        if let Some(size) = input.size {
+            request = request.body_bytes((0..=250).cycle().take(size).collect());
+        }
         if let Some(length) = input.declared_length {
             request = request.header("content-length", length.to_string());
         }

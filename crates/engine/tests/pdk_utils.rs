@@ -240,6 +240,24 @@ async fn a_body_of_any_size_is_delivered() {
   }
 }
 
+/// Without a declared length, the host reads the body to its end and reports one that was not finished.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_without_a_body_is_finished() {
+  let server = MockServer::start().await;
+  Mock::given(method("POST"))
+    .and(path("/upload"))
+    .and(|request: &wiremock::Request| !request.headers.contains_key("content-length"))
+    .respond_with(ResponseTemplate::new(201))
+    .expect(1)
+    .mount(&server)
+    .await;
+  let config = serde_json::json!({ "url": format!("{}/upload", server.uri()) });
+  let mut plugin = instance(cfg(perms(vec!["127.0.0.1"], vec![]), vec![])).await;
+  let result = post(&mut plugin, &config).await;
+  let map = upload_output(result, &config);
+  assert_eq!(map["status"], serde_json::json!(201));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_large_body_to_a_denied_host_reports_the_denial() {
   let server = MockServer::start().await;
