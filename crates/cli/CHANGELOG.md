@@ -2,6 +2,12 @@
 
 All notable changes to the Moonlit CLI are documented here.
 
+## [6.2.0](https://github.com/wolfware-labs/moonlit/compare/moonlit-v6.1.1...moonlit-v6.2.0) (2026-12-30)
+
+### Features
+
+* **engine:** accept a tested range of plugin contract versions ([#125](https://github.com/wolfware-labs/moonlit/issues/125)) ([20b4ec4](https://github.com/wolfware-labs/moonlit/commit/20b4ec4058ce52d351cfef27a77f5c7c06a19505))
+
 ## [6.1.1](https://github.com/wolfware-labs/moonlit/compare/moonlit-v6.1.0...moonlit-v6.1.1) (2026-12-29)
 
 ### Bug Fixes
