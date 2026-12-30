@@ -1,11 +1,11 @@
 use crate::cli::{OutputMode, PluginInspectArgs};
+use crate::commands::plugin::wasm::{LoadedComponent, load_component};
 use crate::display::display_safe;
 use crate::render::resolve_mode;
 use moonlit_engine::cache::Cache;
 use moonlit_engine::plugin::PluginMetadata;
 use moonlit_engine::plugin::middleware::MiddlewareInfo;
 use moonlit_engine::plugin::permissions::DeclaredPermission;
-use moonlit_engine::plugin::publish::PLUGIN_WORLD;
 use moonlit_engine::plugin::resolver::{PluginSource, ResolveOptions, resolve};
 
 #[must_use]
@@ -42,15 +42,19 @@ pub async fn run(output: Option<OutputMode>, args: PluginInspectArgs) -> i32 {
     }
   };
 
-  let (meta, mws) = match super::wasm::load_component(&args.target, &bytes).await {
-    Ok(pair) => pair,
+  let LoadedComponent {
+    world,
+    meta,
+    middlewares,
+  } = match load_component(&args.target, &bytes).await {
+    Ok(component) => component,
     Err(code) => return code,
   };
 
   match resolve_mode(output) {
-    OutputMode::Json => print_json(&meta, &mws, PLUGIN_WORLD),
-    OutputMode::Plain => print_plain(&meta, &mws),
-    OutputMode::Pretty => print_pretty(&meta, &mws),
+    OutputMode::Json => print_json(&meta, &middlewares, &world),
+    OutputMode::Plain => print_plain(&meta, &middlewares),
+    OutputMode::Pretty => print_pretty(&meta, &middlewares),
   }
   0
 }

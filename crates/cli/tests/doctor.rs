@@ -386,6 +386,25 @@ async fn doctor_gives_the_rebuild_hint_when_the_host_is_not_a_moonlit_registry()
 }
 
 #[test]
+fn doctor_suggests_only_a_cli_upgrade_for_a_file_plugin_on_a_newer_contract() {
+  let dir = tempfile::tempdir().unwrap();
+  let path = dir.path().join("newer.wasm");
+  fs::write(&path, fixtures::plugin_with_newer_contract()).unwrap();
+  let project = Project::new(&entry("test-plugin", &format!("file://{}", path.display()), ""));
+  let before = project.release();
+
+  let output = stdout_of(&project.doctor(&[]).code(1));
+  assert!(
+    output.contains(&format!(
+      "✗ test-plugin: built for moonlit:plugin@0.4.1, this CLI supports {WORLD} — upgrade the CLI\n"
+    )),
+    "{output}"
+  );
+  assert!(!output.contains("rebuild"), "{output}");
+  assert_eq!(project.release(), before);
+}
+
+#[test]
 fn doctor_flags_a_component_without_the_plugin_contract() {
   let dir = tempfile::tempdir().unwrap();
   let path = dir.path().join("empty.wasm");

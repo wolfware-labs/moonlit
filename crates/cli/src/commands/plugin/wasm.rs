@@ -26,9 +26,16 @@ fn validate(bytes: &[u8]) -> Result<(), String> {
     .map_err(|e| format!("invalid component: {e}"))
 }
 
-/// Checks that `bytes` hold a valid component built for this CLI's plugin contract and reads its metadata and
+/// A component this CLI supports, with the plugin contract it was built for.
+pub struct LoadedComponent {
+  pub world: String,
+  pub meta: PluginMetadata,
+  pub middlewares: Vec<MiddlewareInfo>,
+}
+
+/// Checks that `bytes` hold a valid component built for a plugin contract this CLI supports and reads its metadata and
 /// middlewares, printing why when it cannot; `Err` holds the exit code. `target` names the file in messages.
-pub async fn load_component(target: &str, bytes: &[u8]) -> Result<(PluginMetadata, Vec<MiddlewareInfo>), i32> {
+pub async fn load_component(target: &str, bytes: &[u8]) -> Result<LoadedComponent, i32> {
   match is_component(bytes) {
     Ok(true) => {}
     Ok(false) => {
@@ -47,13 +54,18 @@ pub async fn load_component(target: &str, bytes: &[u8]) -> Result<(PluginMetadat
     eprintln!("error: {e}");
     return Err(2);
   }
-  if let Err(e) = world::check(bytes) {
+  let world = world::check(bytes).map_err(|e| {
     eprintln!("error: {}", display_safe(&format!("'{target}': {e}")));
-    return Err(2);
-  }
-  introspect(bytes).await.map_err(|e| {
+    2
+  })?;
+  let (meta, middlewares) = introspect(bytes).await.map_err(|e| {
     eprintln!("error: failed to instantiate component: {e}");
     3
+  })?;
+  Ok(LoadedComponent {
+    world,
+    meta,
+    middlewares,
   })
 }
 

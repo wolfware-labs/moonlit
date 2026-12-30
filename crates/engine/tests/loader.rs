@@ -4,7 +4,7 @@ mod pipeline;
 use moonlit_engine::engine::Engine;
 use moonlit_engine::engine::config::EngineSettings;
 use moonlit_engine::pipeline::{Pipeline, PipelineError, PipelineEvent, event_channel};
-use moonlit_engine::plugin::publish::PLUGIN_WORLD;
+use moonlit_engine::plugin::world::PLUGIN_WORLD;
 use pipeline::{fixture, fixture_url, manifest, opts};
 use tokio_util::sync::CancellationToken;
 

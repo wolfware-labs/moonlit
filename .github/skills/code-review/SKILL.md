@@ -44,9 +44,21 @@ The guest SDK selects the `plugin` world in `crates/pdk/src/lib.rs`.
 Run `cargo test -p moonlit-engine --test wit_contract` to check the shipped WIT
 package against the identifier used in published plugin metadata.
 
+The header of `crates/pdk/wit/moonlit-plugin.wit` says which contract versions the CLI
+loads and what a patch version may change. `crates/engine/tests/fixtures/contracts/`
+holds one generated file per version. A released contract never changes, so flag an edit
+to a file that is already there, and a new meaning for an existing item that keeps the
+minor version.
+
 If a PR changes the WIT package version, `PLUGIN_WORLD` in
-`crates/engine/src/plugin/artifact.rs` must move with it, and the registry's
-`SupportedWorld` has to move in the same deploy window. Flag that explicitly.
+`crates/engine/src/plugin/world.rs` must move with it, a patch version adds its record,
+a minor version replaces the records and `test_plugin_v0_4.wasm`, and the registry must
+accept the new version in the same deploy window. Flag that explicitly.
+
+Every new contract version also needs a new minor version of `moonlit-pdk`, and
+`release-plz.toml` gives it one only for a squash title of type `feat`. Use a scope other
+than `pdk`, `pdk-macros` and `macro`, or the CLI is not released. A new minor contract
+version is breaking, so its title has `!`; a patch version's title has none.
 
 ## Commit messages drive releases
 
@@ -90,7 +102,7 @@ local traffic is not counted.
 ## Dependencies
 
 `wasmtime`, `wasmtime-wasi` and `wasmtime-wasi-http` must share an exact version,
-and `wasmparser` / `wit-parser` must match what that wasmtime requires. A PR
+and `wasmparser` / `wit-parser` / `wit-component` must match what that wasmtime requires. A PR
 moving one of them alone is wrong even when it builds.
 
 Third-party Actions are pinned to a commit SHA with the version in a trailing

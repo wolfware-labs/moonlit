@@ -7,9 +7,8 @@ use crate::pipeline::model::FlatStep;
 use crate::pipeline::{IncompatiblePlugin, Pipeline, PipelineData, PipelineError, PipelineEvent, PipelineOptions};
 use crate::plugin::host::HostEventSink;
 use crate::plugin::permissions::uncovered_required;
-use crate::plugin::publish::PLUGIN_WORLD;
 use crate::plugin::resolver::{PluginSource, ProgressFn, ResolveOptions, resolve};
-use crate::plugin::world::{self, WorldError};
+use crate::plugin::world::{self, PLUGIN_WORLD, WorldError};
 use crate::plugin::{Plugin, PluginInstance, PluginInstanceConfig};
 use indexmap::IndexMap;
 use std::collections::HashMap;
@@ -203,7 +202,7 @@ fn reject_incompatible(resolved: &[ResolvedPlugin]) -> Result<(), PipelineError>
   let mut incompatible = Vec::new();
   for plugin in resolved {
     match world::check(&plugin.bytes) {
-      Ok(()) => {}
+      Ok(_) => {}
       Err(WorldError::Mismatch(mismatch)) => incompatible.push(IncompatiblePlugin {
         name: plugin.request.name.clone(),
         url: plugin.request.url.clone(),

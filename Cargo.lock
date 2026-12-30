@@ -2140,7 +2140,7 @@ dependencies = [
 
 [[package]]
 name = "moonlit"
-version = "6.1.1"
+version = "6.2.0"
 dependencies = [
  "anyhow",
  "assert_cmd",
@@ -2178,7 +2178,7 @@ dependencies = [
 
 [[package]]
 name = "moonlit-engine"
-version = "6.1.1"
+version = "6.2.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -2218,6 +2218,7 @@ dependencies = [
  "wasmtime-wasi-http",
  "wat",
  "wiremock",
+ "wit-component",
  "wit-parser",
 ]
 
@@ -4636,6 +4637,7 @@ dependencies = [
  "wasm-encoder",
  "wasm-metadata",
  "wasmparser",
+ "wat",
  "wit-parser",
 ]
 

@@ -12,6 +12,8 @@ use moonlit_engine::pipeline::manifest::PipelineManifest;
 use moonlit_engine::pipeline::{EventReceiver, Pipeline, PipelineEvent, PipelineOptions, event_channel};
 use moonlit_engine::plugin::host::{HostEventSink, NullSink, ReleaseContext, drive_relative, load_machine_trust};
 use moonlit_engine::plugin::permissions::{DeclaredPermission, PermissionKind, uncovered_required};
+use moonlit_engine::plugin::publish::{PluginArtifact, PluginArtifactMetadata};
+use moonlit_engine::plugin::world::{PLUGIN_WORLD, check, supports};
 use moonlit_engine::plugin::{Plugin, PluginInstance, PluginInstanceConfig};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::runtime::{Builder, Runtime};
@@ -383,6 +385,34 @@ fn check_grants(c: &mut Criterion) {
   });
 }
 
+/// The contract check of a load, then the same rule on the contract names a registry reports.
+fn check_plugin_contract(c: &mut Criterion) {
+  let checked = || check(black_box(FIXTURE));
+  assert!(checked().is_ok_and(|world| supports(&world)));
+  c.bench_function("check_plugin_contract", |b| b.iter(checked));
+
+  let reported = [PLUGIN_WORLD, "moonlit:plugin@0.3.0", "moonlit:plugin@99.0.0", "unknown"];
+  let supported = || reported.into_iter().filter(|world| supports(black_box(world))).count();
+  assert_eq!(supported(), 1);
+  c.bench_function("supports_plugin_contract", |b| b.iter(supported));
+}
+
+fn assemble_plugin_artifact(c: &mut Criterion) {
+  let meta = PluginArtifactMetadata {
+    plugin_name: "test-plugin".to_string(),
+    version: "0.1.0".to_string(),
+    description: "benchmark".to_string(),
+    source: Some("https://example.com/test-plugin".to_string()),
+    licenses: Some("MIT".to_string()),
+    middlewares: vec!["log-and-output".to_string(), "run-process".to_string()],
+    sdk_version: Some("0.3.0".to_string()),
+    permissions: vec![declaration(PermissionKind::Network, &["api.example.com"], false)],
+  };
+  let assemble = || PluginArtifact::assemble(black_box(FIXTURE), black_box(&meta));
+  assert!(assemble().is_ok());
+  c.bench_function("assemble_plugin_artifact", |b| b.iter(assemble));
+}
+
 /// How many of a name, a drive-relative and a rooted program `drive_relative` flags, as Windows and as another host.
 fn drive_relative_hits() -> usize {
   ["git", "C:tool.exe", "C:\\tools\\git.exe"]
@@ -598,6 +628,8 @@ criterion_group!(
   pdk_http_post,
   load_machine_certificates,
   check_grants,
+  check_plugin_contract,
+  assemble_plugin_artifact,
   exec_program_checks,
   deliver_log_lines,
   load_pipeline,
