@@ -2,6 +2,18 @@
 // because moonlit-pdk is the only crate published to crates.io and so must
 // carry the WIT inside its own package; moonlit-engine is `publish = false`
 // and binds this tree by relative path (`path: "../pdk/wit"`).
+//
+// Versions: a CLI loads a plugin built for its own contract version or for an
+// earlier patch version of the same minor version. So a patch version may only
+// add imports: a function or a type in an interface that the `plugin` world
+// imports, or another interface that it imports. `host.wit` imports the same.
+// Any other change raises the minor version: an item changed or removed, a
+// field or case added to an existing type, a new export, another version of a
+// WASI package, or a new meaning for an existing item. A released version
+// never changes.
+// Every new contract version raises the minor version of `moonlit-pdk`, so a
+// patch update of the kit never moves a plugin to a contract its users' CLI
+// does not support.
 
 package moonlit:plugin@0.4.0;
 

@@ -1,4 +1,5 @@
 use crate::cli::{OutputMode, PluginPublishArgs};
+use crate::commands::plugin::wasm::{LoadedComponent, load_component};
 use crate::render::resolve_mode;
 use moonlit_engine::plugin::publish::{PluginArtifactMetadata, new_push_client, publish_plugin};
 use moonlit_engine::scheme::strip_scheme;
@@ -59,8 +60,8 @@ pub async fn run(output: Option<OutputMode>, args: PluginPublishArgs) -> i32 {
     }
   };
 
-  let (meta, mws) = match super::wasm::load_component(&file.display().to_string(), &bytes).await {
-    Ok(pair) => pair,
+  let LoadedComponent { meta, middlewares, .. } = match load_component(&file.display().to_string(), &bytes).await {
+    Ok(component) => component,
     Err(code) => return code,
   };
 
@@ -75,7 +76,7 @@ pub async fn run(output: Option<OutputMode>, args: PluginPublishArgs) -> i32 {
     description: meta.description.clone(),
     source,
     licenses,
-    middlewares: mws.iter().map(|m| m.name.clone()).collect(),
+    middlewares: middlewares.iter().map(|m| m.name.clone()).collect(),
     sdk_version,
     permissions: meta.permissions.clone(),
   };

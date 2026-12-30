@@ -22,11 +22,15 @@ release_commits = "^(feat|fix|perf|refactor)"
 [[package]]
 name = "moonlit-pdk-macros"
 release = true
+features_always_increment_minor = true
 git_release_enable = false
 
+# A new plugin contract version is a `feat`. As a patch version of the kit, `cargo update`
+# would move plugins to a contract that their users' CLI does not support.
 [[package]]
 name = "moonlit-pdk"
 release = true
+features_always_increment_minor = true
 git_release_enable = false
 
 [[package]]

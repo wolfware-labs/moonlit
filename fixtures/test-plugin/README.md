@@ -10,6 +10,10 @@ excluded from the workspace so the engine build/CI never needs the wasm target.
     cargo build --target wasm32-wasip2 --release
     cp target/wasm32-wasip2/release/test_plugin.wasm ../../crates/engine/tests/fixtures/test_plugin.wasm
 
+`test_plugin_v0_4.wasm` is a copy of that build on `moonlit:plugin@0.4.0`, the oldest contract
+the engine loads. Never rebuild it. When the contract's minor version changes, replace it with
+a build on the new version.
+
 The engine benchmarks load the default build. The log delivery tests use the
 `log-lines` feature, which adds the `log-lines` middleware and the `logLines` plugin setting.
 

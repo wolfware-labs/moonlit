@@ -37,6 +37,7 @@ updates:
           - "wasmparser"
           - "wasm-encoder"
           - "wit-parser"
+          - "wit-component"
           - "wit-bindgen*"
       # The semver-compatible rest, batched into one PR. Majors are excluded so
       # each breaking change gets its own PR and test run.
@@ -48,6 +49,7 @@ updates:
           - "wasmparser"
           - "wasm-encoder"
           - "wit-parser"
+          - "wit-component"
           - "wit-bindgen*"
         update-types:
           - minor

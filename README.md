@@ -135,11 +135,13 @@ never grants optional ones. These commands exit 0 when done, 1 when you decline 
 leaves a problem, 2 for usage or file errors, and 3 for registry or plugin resolution errors.
 
 `run` and `validate` refuse to start when `release.yml` does not grant a plugin's required
-permissions, or when a plugin was built for a plugin contract other than the one this CLI
-supports (`moonlit:plugin@0.4.0`); `moonlit doctor` fixes the second case by moving to the
-newest compatible version. At runtime, a network call or program the sandbox blocks fails
-the step, even if the plugin would otherwise report success. Plugins built against an
-earlier contract no longer load and must be rebuilt.
+permissions, or when a plugin was built for a plugin contract this CLI does not support;
+`moonlit doctor` fixes the second case by moving to the newest compatible version. A CLI
+supports its own contract, `moonlit:plugin@0.4.0`, and earlier patch versions of the same
+minor version: a CLI on `0.4.2` would load plugins built for `0.4.0`, `0.4.1` and `0.4.2`.
+Plugins built for an earlier minor version, such as `0.3.0`, do not load and must be rebuilt.
+At runtime, a network call or program the sandbox blocks fails the step, even if the plugin
+would otherwise report success.
 
 ## Workspace
 

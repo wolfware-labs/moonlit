@@ -1,6 +1,5 @@
 use moonlit_engine::pipeline::IncompatiblePlugin;
-use moonlit_engine::plugin::publish::PLUGIN_WORLD;
-use moonlit_engine::plugin::world::UNKNOWN_WORLD;
+use moonlit_engine::plugin::world::{WorldMismatch, is_newer, supports};
 use moonlit_engine::registry::{RegistryClient, RegistryError, VerificationStatus, VersionRule};
 use semver::Version;
 
@@ -96,7 +95,7 @@ async fn lookup_suggestion(client: &RegistryClient, reference: &RegistryRef) -> 
     };
     let client = client.clone();
     let (org, name) = (reference.org.clone(), reference.name.clone());
-    async move { client.newest_compatible(&org, &name, PLUGIN_WORLD, rule).await }
+    async move { client.newest_compatible(&org, &name, supports, rule).await }
   };
   if let Ok(current) = Version::parse(&reference.tag)
     && let Some(detail) = lookup(Some(current), false).await?
@@ -136,50 +135,34 @@ pub fn render(entries: &[(IncompatiblePlugin, Suggestion)]) -> String {
 }
 
 fn block(plugin: &IncompatiblePlugin, suggestion: &Suggestion) -> String {
-  let built_for = plugin.plugin_world.as_deref().unwrap_or(UNKNOWN_WORLD);
-  let upgrade_cli = if world_is_newer(plugin.plugin_world.as_deref(), &plugin.engine_world) {
-    " — upgrade the CLI"
-  } else {
-    ""
+  let mismatch = WorldMismatch {
+    found: plugin.plugin_world.clone(),
   };
-  let engine = &plugin.engine_world;
-  let mut lines = vec![
-    format!("✗ {}  {}", plugin.name, plugin.url),
-    format!("  built for {built_for}, this CLI supports {engine}{upgrade_cli}"),
-  ];
-  if let Some(hint) = hint(suggestion, engine) {
+  let mut lines = vec![format!("✗ {}  {}", plugin.name, plugin.url), format!("  {mismatch}")];
+  if let Some(hint) = hint(suggestion, plugin) {
     lines.push(format!("  {hint}"));
   }
   lines.iter().map(|line| display_safe(line)).collect::<Vec<_>>().join("\n") + "\n"
 }
 
-/// What the user can do about an incompatible plugin, for an engine supporting `engine`; `None` when the registry
-/// could not say.
+/// Additional advice for an incompatible plugin. Returns `None` when the mismatch already explains what to do
+/// or the registry was unavailable.
 #[must_use]
-pub fn hint(suggestion: &Suggestion, engine: &str) -> Option<String> {
+pub fn hint(suggestion: &Suggestion, plugin: &IncompatiblePlugin) -> Option<String> {
+  let engine = &plugin.engine_world;
   match suggestion {
     Suggestion::Version { version, major, .. } => {
       let flag = if *major { " --major" } else { "" };
       Some(format!("use {version} instead (run `moonlit doctor{flag}` to fix)"))
     }
     Suggestion::NoneCompatible => Some(format!("no version of this plugin supports {engine} yet")),
+    Suggestion::NotFromRegistry if plugin.plugin_world.as_deref().is_some_and(is_newer) => None,
     Suggestion::NotFromRegistry => Some(format!("rebuild it against moonlit-pdk for {engine}")),
     Suggestion::RegistryDenied { host, status } => Some(format!(
       "registry at {host} answered {status} on /graphql, no version to suggest"
     )),
     Suggestion::RegistryError { text } => Some(format!("the registry answered with an error: {text}")),
     Suggestion::RegistryUnavailable => None,
-  }
-}
-
-fn world_version(world: &str) -> Option<Version> {
-  Version::parse(world.rsplit_once('@')?.1).ok()
-}
-
-fn world_is_newer(plugin: Option<&str>, engine: &str) -> bool {
-  match (plugin.and_then(world_version), world_version(engine)) {
-    (Some(p), Some(e)) => p > e,
-    _ => false,
   }
 }
 
@@ -208,7 +191,7 @@ mod tests {
   }
 
   fn assert_http_500(suggestion: &Suggestion) {
-    let line = hint(suggestion, "moonlit:plugin@0.4.0").unwrap_or_default();
+    let line = hint(suggestion, &plugin(Some("moonlit:plugin@0.3.0"))).unwrap_or_default();
     assert!(line.starts_with("the registry answered with an error: "), "{suggestion:?}");
     assert!(line.contains("500"), "{line}");
   }
@@ -220,10 +203,20 @@ mod tests {
       text.contains("this CLI supports moonlit:plugin@0.4.0 — upgrade the CLI\n"),
       "{text}"
     );
+    let patch = render(&[(plugin(Some("moonlit:plugin@0.4.1")), Suggestion::RegistryUnavailable)]);
+    assert!(patch.contains("upgrade the CLI"), "{patch}");
     let older = render(&[(plugin(Some("moonlit:plugin@0.3.0")), Suggestion::RegistryUnavailable)]);
     assert!(!older.contains("upgrade the CLI"), "{older}");
     let same = render(&[(plugin(Some("moonlit:plugin@0.4.0")), Suggestion::RegistryUnavailable)]);
     assert!(!same.contains("upgrade the CLI"), "{same}");
+  }
+
+  #[test]
+  fn file_plugin_on_a_newer_contract_needs_only_a_cli_upgrade() {
+    let text = render(&[(plugin(Some("moonlit:plugin@0.4.1")), Suggestion::NotFromRegistry)]);
+    assert!(text.contains("upgrade the CLI"), "{text}");
+    assert!(!text.contains("rebuild"), "{text}");
+    assert_eq!(text.lines().count(), 2, "{text}");
   }
 
   #[test]

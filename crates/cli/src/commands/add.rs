@@ -1,6 +1,5 @@
 use moonlit_engine::plugin::permissions::{DeclaredPermission, grants_for};
-use moonlit_engine::plugin::publish::PLUGIN_WORLD;
-use moonlit_engine::plugin::world::WorldMismatch;
+use moonlit_engine::plugin::world::{PLUGIN_WORLD, WorldMismatch, supports};
 use moonlit_engine::registry::{RegistryClient, VerificationStatus, VersionDetail, VersionRule};
 use moonlit_engine::scheme::strip_scheme;
 
@@ -151,7 +150,7 @@ async fn registry_version(
 ) -> Result<VersionDetail, String> {
   let Some(version) = version else {
     return client
-      .newest_compatible(org, name, PLUGIN_WORLD, VersionRule::default())
+      .newest_compatible(org, name, supports, VersionRule::default())
       .await
       .map_err(|e| e.to_string())?
       .ok_or_else(|| format!("no version of {org}/{name} in the registry supports {PLUGIN_WORLD}"));
@@ -161,7 +160,7 @@ async fn registry_version(
     .await
     .map_err(|e| e.to_string())?
     .ok_or_else(|| format!("{org}/{name}@{version} is not in the registry"))?;
-  if detail.world_version.as_deref() == Some(PLUGIN_WORLD) {
+  if detail.world_version.as_deref().is_some_and(supports) {
     return Ok(detail);
   }
   let mismatch = WorldMismatch {
