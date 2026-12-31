@@ -48,6 +48,18 @@ jobs:
           git diff --exit-code -G'^checksum = ' -- fixtures/pdk-sample/Cargo.lock
           cargo build --locked --release --target wasm32-wasip2 --manifest-path fixtures/pdk-sample/Cargo.toml --target-dir target
           cp target/wasm32-wasip2/release/pdk_sample.wasm crates/engine/tests/fixtures/pdk_sample.wasm
+      # The kit's users may build with the Rust version it declares, which is
+      # older than the pinned toolchain. The sample covers the code that
+      # moonlit_plugin! generates.
+      - name: plugin kit on its declared Rust version
+        run: |
+          for crate in pdk-macros pdk; do
+            version="$(grep -oP '^rust-version\s*=\s*"\K[^"]+' "crates/$crate/Cargo.toml")"
+            rustup toolchain install "$version" --profile minimal --target wasm32-wasip2 --no-self-update
+            cargo "+$version" check --locked -p "moonlit-$crate"
+            cargo "+$version" check --locked -p "moonlit-$crate" --target wasm32-wasip2
+          done
+          cargo "+$version" check --locked --target wasm32-wasip2 --manifest-path fixtures/pdk-sample/Cargo.toml --target-dir target
       - name: test
         run: cargo test --all --no-fail-fast
       # Config-only consumers build the engine without its plugin runtime.
