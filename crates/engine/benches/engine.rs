@@ -162,20 +162,34 @@ fn pdk_failed_step(c: &mut Criterion) {
     ))
     .expect("instantiate");
   rt.block_on(instance.init(&serde_json::json!({}))).expect("init");
-  let context = release_context("fail");
-  let config = serde_json::json!({});
-  let mut execute = |ctx| {
-    rt.block_on(instance.execute("fail", ctx, black_box(&config)))
-      .expect("execute")
-  };
-  let result = execute(context.clone());
-  assert!(!result.successful);
-  assert_eq!(result.error_message.as_deref(), Some("intentional failure"));
-  assert!(result.output.is_empty());
+  let mut group = c.benchmark_group("pdk_failed_step");
+  for (name, step, config, expected) in [
+    ("literal", "fail", serde_json::json!({}), "intentional failure"),
+    (
+      "config_error",
+      "fail",
+      serde_json::json!({ "label": "[]" }),
+      "config error: expected object, got []",
+    ),
+    (
+      "invalid_input",
+      "echo",
+      serde_json::json!([]),
+      "invalid input for `echo`: config error: expected object, got []",
+    ),
+  ] {
+    let context = release_context(step);
+    let mut execute = |ctx| rt.block_on(instance.execute(step, ctx, black_box(&config))).expect("execute");
+    let result = execute(context.clone());
+    assert!(!result.successful);
+    assert_eq!(result.error_message.as_deref(), Some(expected));
+    assert!(result.output.is_empty());
+    assert!(result.warnings.is_empty());
 
-  c.bench_function("pdk_failed_step", |b| {
-    b.iter_batched(|| context.clone(), &mut execute, BatchSize::SmallInput);
-  });
+    group.bench_function(name, |b| {
+      b.iter_batched(|| context.clone(), &mut execute, BatchSize::SmallInput);
+    });
+  }
 }
 
 fn pdk_file_path(c: &mut Criterion) {

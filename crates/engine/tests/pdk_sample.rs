@@ -78,6 +78,20 @@ async fn execute_fail_reports_error() {
 }
 
 #[tokio::test]
+async fn execute_fail_reports_a_label_that_is_not_an_object() {
+  let mut p = instance().await;
+  for (label, expected) in [("[]", "config error: expected object, got []"), ("{}", "intentional failure")] {
+    let result = p
+      .execute("fail", ctx("s"), &serde_json::json!({ "label": label }))
+      .await
+      .expect("execute call Ok (result carries the failure)");
+    assert!(!result.successful);
+    assert_eq!(result.error_message.as_deref(), Some(expected));
+    assert!(result.output.is_empty());
+  }
+}
+
+#[tokio::test]
 async fn file_path_reads_only_the_preopen() {
   let root = tempfile::tempdir().unwrap();
   std::fs::write(root.path().join("inside.txt"), "inside").unwrap();

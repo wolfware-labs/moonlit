@@ -56,7 +56,10 @@ impl Middleware for Fail {
     const DESCRIPTION: &'static str = "always fails";
     type Input = EchoInput;
     type Output = NoOutput;
-    fn execute(&self, _ctx: &Context, _input: Self::Input) -> Result<Self::Output, MiddlewareError> {
+    fn execute(&self, _ctx: &Context, input: Self::Input) -> Result<Self::Output, MiddlewareError> {
+        if !input.label.is_empty() {
+            from_json_value::<NoInput>(&input.label)?;
+        }
         Err("intentional failure".into())
     }
 }
