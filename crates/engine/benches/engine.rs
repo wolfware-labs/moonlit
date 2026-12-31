@@ -3,7 +3,7 @@ use std::hint::black_box;
 use std::sync::Arc;
 use std::time::Duration;
 
-use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
+use criterion::{BatchSize, Criterion, SamplingMode, criterion_group, criterion_main};
 use moonlit_engine::engine::config::EngineSettings;
 use moonlit_engine::engine::{CallLimits, Engine};
 use moonlit_engine::logging::LogLevel;
@@ -15,6 +15,7 @@ use moonlit_engine::plugin::permissions::{DeclaredPermission, PermissionKind, un
 use moonlit_engine::plugin::publish::{PluginArtifact, PluginArtifactMetadata};
 use moonlit_engine::plugin::world::{PLUGIN_WORLD, check, supports};
 use moonlit_engine::plugin::{Plugin, PluginInstance, PluginInstanceConfig};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::runtime::{Builder, Runtime};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
@@ -173,6 +174,101 @@ fn plugin_http_get(c: &mut Criterion) {
       BatchSize::SmallInput,
     );
   });
+}
+
+fn pdk_http_post(c: &mut Criterion) {
+  let rt = Runtime::new().expect("tokio runtime");
+  let (engine, _cache) = engine();
+  let mut instance = rt
+    .block_on(Plugin::instantiate(
+      &engine,
+      PDK_SAMPLE,
+      instance_config(),
+      Arc::new(NullSink),
+    ))
+    .expect("instantiate");
+  rt.block_on(instance.init(&serde_json::json!({}))).expect("init");
+  let context = ReleaseContext {
+    working_directory: "/work".to_string(),
+    step_name: "post".to_string(),
+  };
+  let mut group = c.benchmark_group("pdk_http_post");
+  for (name, size, timeout_ms, sampling) in [
+    ("4_kib", 4096, None, SamplingMode::Linear),
+    ("8_mib", 8 * 1024 * 1024, Some(60_000), SamplingMode::Auto),
+  ] {
+    let server = rt.block_on(async {
+      let server = MockServer::builder().disable_request_recording().start().await;
+      Mock::given(method("POST"))
+        .and(move |request: &wiremock::Request| request.body.len() == size)
+        .respond_with(ResponseTemplate::new(201))
+        .mount(&server)
+        .await;
+      server
+    });
+    let mut config = serde_json::json!({ "url": format!("{}/upload", server.uri()), "size": size });
+    if let Some(ms) = timeout_ms {
+      config["timeoutMs"] = serde_json::json!(ms);
+    }
+    group.sampling_mode(sampling);
+    group.bench_function(name, |b| {
+      b.iter_batched(
+        || context.clone(),
+        |ctx| {
+          let result = rt
+            .block_on(instance.execute("http-post", ctx, black_box(&config)))
+            .expect("execute");
+          assert!(result.successful, "{:?}", result.error_message);
+          assert!(result.output.iter().any(|(key, value)| key == "status" && value == 201));
+          result
+        },
+        BatchSize::SmallInput,
+      );
+    });
+  }
+
+  let listener = rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).expect("listen");
+  let url = format!("http://{}/upload", listener.local_addr().expect("local address"));
+  rt.spawn(async move {
+    let mut request = [0; 4096];
+    while let Ok((mut stream, _)) = listener.accept().await {
+      if matches!(stream.read(&mut request).await, Ok(1..)) {
+        let _ = stream
+          .write_all(b"HTTP/1.1 413 Payload Too Large\r\nContent-Length: 9\r\n\r\ntoo")
+          .await;
+      }
+    }
+  });
+  group.sampling_mode(SamplingMode::Linear);
+  for (name, config, expected) in [
+    (
+      "wrong_length",
+      serde_json::json!({ "url": url, "size": 5000, "declaredLength": 100 }),
+      "content-length is 100, but the body has 5000 bytes",
+    ),
+    (
+      "cut_answer",
+      serde_json::json!({ "url": url, "size": 0 }),
+      "body read: hyper error: error reading a body from connection",
+    ),
+  ] {
+    group.bench_function(name, |b| {
+      b.iter_batched(
+        || context.clone(),
+        |ctx| {
+          let result = rt
+            .block_on(instance.execute("http-post", ctx, black_box(&config)))
+            .expect("execute");
+          assert!(!result.successful, "{result:?}");
+          let message = result.error_message.as_deref().expect("failure message");
+          assert!(message.contains(expected), "{message}");
+          result
+        },
+        BatchSize::SmallInput,
+      );
+    });
+  }
+  group.finish();
 }
 
 /// A call long enough to give its thread back a few times.
@@ -529,6 +625,7 @@ criterion_group!(
   stop_at_cpu_time_limit,
   stop_at_elapsed_limit,
   plugin_http_get,
+  pdk_http_post,
   load_machine_certificates,
   check_grants,
   check_plugin_contract,

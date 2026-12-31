@@ -2,9 +2,13 @@
 //! wasm-only — the native import stubs abort if called, so this whole module is
 //! `cfg(target_arch = "wasm32")`. Binding-call shapes verified against wasm32-wasip2.
 
+use crate::bindings::wasi::http::types::OutgoingBody;
+use crate::bindings::wasi::io::poll::{Pollable, poll};
+use crate::bindings::wasi::io::streams::{OutputStream, StreamError};
 use crate::context::{Host, LogLevel};
 use crate::http::{HttpMethod, HttpRequestData, HttpResponseData};
 use crate::process::{ChildHandle, OutputChunk, ProcessCommand, ProcessOutput, StdioStream};
+use crate::upload::{Step, Stream, next};
 
 /// The real host, backed by the wit-bindgen imports.
 pub struct RealHost;
@@ -95,8 +99,7 @@ impl ChildHandle for RealChild {
 
 fn http_send_impl(req: &HttpRequestData) -> Result<HttpResponseData, String> {
   use crate::bindings::wasi::http::outgoing_handler;
-  use crate::bindings::wasi::http::types::{Fields, Method, OutgoingBody, OutgoingRequest, RequestOptions, Scheme};
-  use crate::bindings::wasi::io::streams::StreamError;
+  use crate::bindings::wasi::http::types::{Fields, Method, OutgoingRequest, RequestOptions, Scheme};
 
   let header_entries: Vec<(String, Vec<u8>)> = req.headers.iter().map(|(k, v)| (k.clone(), v.as_bytes().to_vec())).collect();
   let fields = Fields::from_list(&header_entries).map_err(|e| format!("headers: {e:?}"))?;
@@ -119,14 +122,14 @@ fn http_send_impl(req: &HttpRequestData) -> Result<HttpResponseData, String> {
     .map_err(|()| "set_path".to_string())?;
 
   let outgoing_body = request.body().map_err(|()| "body()".to_string())?;
-  if let Some(bytes) = &req.body {
-    let stream = outgoing_body.write().map_err(|()| "body.write()".to_string())?;
-    for chunk in bytes.chunks(4096) {
-      stream.blocking_write_and_flush(chunk).map_err(|e| format!("write: {e:?}"))?;
+  let unsent = match req.body.as_deref().unwrap_or_default() {
+    // Nothing to write or flush, so there is no room to wait for.
+    [] => {
+      end(outgoing_body)?;
+      None
     }
-    drop(stream);
-  }
-  OutgoingBody::finish(outgoing_body, None).map_err(|e| format!("body.finish: {e:?}"))?;
+    bytes => Upload::new(outgoing_body, bytes)?.send(None)?,
+  };
 
   let options = if let Some(ms) = req.timeout_ms {
     let opts = RequestOptions::new();
@@ -137,14 +140,21 @@ fn http_send_impl(req: &HttpRequestData) -> Result<HttpResponseData, String> {
     opts
       .set_first_byte_timeout(Some(ns))
       .map_err(|()| "set_first_byte_timeout".to_string())?;
+    opts
+      .set_between_bytes_timeout(Some(ns))
+      .map_err(|()| "set_between_bytes_timeout".to_string())?;
     Some(opts)
   } else {
     None
   };
 
   let future = outgoing_handler::handle(request, options).map_err(|e| format!("handle: {e:?}"))?;
-  let pollable = future.subscribe();
-  pollable.block();
+  let answered = future.subscribe();
+  let _unfinished = match unsent {
+    Some(unsent) => unsent.send(Some(&answered))?,
+    None => None,
+  };
+  answered.block();
   let response = future
     .get()
     .ok_or_else(|| "future not ready".to_string())?
@@ -166,8 +176,74 @@ fn http_send_impl(req: &HttpRequestData) -> Result<HttpResponseData, String> {
     match body_stream.blocking_read(8192) {
       Ok(chunk) => body.extend_from_slice(&chunk),
       Err(StreamError::Closed) => break,
-      Err(e) => return Err(format!("body read: {e:?}")),
+      Err(StreamError::LastOperationFailed(e)) => return Err(format!("body read: {}", e.to_debug_string())),
     }
   }
   Ok(HttpResponseData { status, headers, body })
+}
+
+/// A request body on its way to the host. The stream is a child of the body and must drop first, so keep this order.
+struct Upload<'a> {
+  stream: OutputStream,
+  body: OutgoingBody,
+  left: &'a [u8],
+}
+
+impl<'a> Upload<'a> {
+  fn new(body: OutgoingBody, left: &'a [u8]) -> Result<Self, String> {
+    let stream = body.write().map_err(|()| "body.write()".to_string())?;
+    Ok(Self { stream, body, left })
+  }
+
+  /// Sends what the host takes. Without an `answer` to wait for, before the request goes out, it never waits: nothing
+  /// reads the body yet. Returns the upload when it is not finished. Dropping that closes the connection, so the caller
+  /// keeps it until it has read the response.
+  fn send(mut self, answer: Option<&Pollable>) -> Result<Option<Self>, String> {
+    loop {
+      let stream = match self.stream.check_write() {
+        Ok(room) => Stream::Room(usize::try_from(room).unwrap_or(usize::MAX)),
+        Err(e) => closed(e)?,
+      };
+      match next(self.left.len(), stream, answer.is_some_and(Pollable::ready)) {
+        Step::Write(count) => {
+          let (chunk, rest) = self.left.split_at(count);
+          if let Err(e) = self.stream.write(chunk) {
+            closed(e)?;
+            return Ok(Some(self));
+          }
+          self.left = rest;
+          if let Err(e) = self.stream.flush() {
+            // The next `check_write` says so too.
+            closed(e)?;
+          }
+        }
+        Step::Wait => match answer {
+          Some(answer) => {
+            poll(&[&self.stream.subscribe(), answer]);
+          }
+          None => return Ok(Some(self)),
+        },
+        Step::Finish => {
+          let Self { stream, body, .. } = self;
+          drop(stream);
+          end(body)?;
+          return Ok(None);
+        }
+        Step::Leave => return Ok(Some(self)),
+      }
+    }
+  }
+}
+
+/// Tells the host that the body is complete.
+fn end(body: OutgoingBody) -> Result<(), String> {
+  OutgoingBody::finish(body, None).map_err(|e| format!("body.finish: {e:?}"))
+}
+
+/// A closed stream is a state of the upload. Any other stream error ends it.
+fn closed(error: StreamError) -> Result<Stream, String> {
+  match error {
+    StreamError::Closed => Ok(Stream::Closed),
+    StreamError::LastOperationFailed(e) => Err(format!("write: {}", e.to_debug_string())),
+  }
 }

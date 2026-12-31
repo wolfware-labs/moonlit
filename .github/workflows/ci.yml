@@ -36,6 +36,14 @@ jobs:
         run: cargo fmt --all --check
       - name: clippy
         run: cargo clippy --all-targets -- -D warnings
+      # Build the sample before testing so the engine exercises the current kit
+      # even if the checked-in sample is stale. Coverage, macOS and Windows
+      # test the checked-in sample.
+      - name: plugin kit on wasm
+        run: |
+          cargo clippy --locked -p moonlit-pdk --target wasm32-wasip2 -- -D warnings
+          cargo build --locked --release --target wasm32-wasip2 --manifest-path fixtures/pdk-sample/Cargo.toml --target-dir target
+          cp target/wasm32-wasip2/release/pdk_sample.wasm crates/engine/tests/fixtures/pdk_sample.wasm
       - name: test
         run: cargo test --all --no-fail-fast
       # Config-only consumers build the engine without its plugin runtime.
