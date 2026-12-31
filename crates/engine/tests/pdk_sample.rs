@@ -112,6 +112,13 @@ async fn file_path_reads_only_the_preopen() {
   assert_eq!(output["text"], "inside");
   assert_eq!(output["working_dir"], "decoy");
 
+  let spelled = serde_json::json!({ "path": ".//inside.txt" });
+  let read = reader.execute("read-file", context.clone(), &spelled).await.unwrap();
+  assert!(read.successful, "{read:?}");
+  let output: std::collections::HashMap<_, _> = read.output.into_iter().collect();
+  assert_eq!(output["path"], ".//inside.txt", "{output:?}");
+  assert_eq!(output["text"], "inside");
+
   let invalid = serde_json::json!({ "path": "../inside.txt" });
   let refused = reader.execute("read-file", context.clone(), &invalid).await.unwrap();
   assert!(!refused.successful);
