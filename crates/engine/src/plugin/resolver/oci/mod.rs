@@ -343,6 +343,15 @@ mod tests {
   }
 
   #[tokio::test]
+  async fn an_expired_login_still_pulls_a_public_plugin() {
+    let server = MockServer::start().await;
+    let home = tempfile::tempdir().unwrap();
+    refuse_login(&server, home.path()).await;
+    mount_artifact(&server, Artifact::default(), None).await;
+    assert_eq!(pull_from(&server, home.path()).await.unwrap(), WASM);
+  }
+
+  #[tokio::test]
   async fn a_private_plugin_with_a_refused_login_is_an_auth_error() {
     let server = MockServer::start().await;
     let home = tempfile::tempdir().unwrap();

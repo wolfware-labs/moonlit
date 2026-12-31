@@ -76,11 +76,8 @@ impl OciClient {
     reference: &Reference,
     auth: &RegistryAuth,
   ) -> Result<(OciImageManifest, String), ResolveError> {
-    self
-      .0
-      .auth(reference, auth, RegistryOperation::Pull)
-      .await
-      .map_err(|e| OciClient::map_oci_error(&e))?;
+    // A refused sign-in is not final: a public plugin needs none, and the manifest request reports the rest.
+    let _ = self.0.auth(reference, auth, RegistryOperation::Pull).await;
     self
       .0
       .pull_image_manifest(reference, auth)
