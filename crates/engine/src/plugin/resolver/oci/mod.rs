@@ -142,7 +142,8 @@ mod tests {
   use super::*;
   use crate::cache::Clock;
   use crate::plugin::resolver::tests::{
-    HANG_GUARD, SIGNED_IN, challenge, sign_in, stalling_server, store_token, token_exchange,
+    BASIC, HANG_GUARD, REFUSED_SIGN_IN, SIGNED_IN, basic_challenge, challenge, sign_in, stalling_server, store_token,
+    token_exchange, unused_token_server,
   };
   use sha2::{Digest, Sha256};
   use std::sync::Arc;
@@ -297,10 +298,7 @@ mod tests {
     resolve_with(&client, home.path(), raw_ref, &opts(offline), cache, progress).await
   }
 
-  async fn assert_signed_in_pull(server: &MockServer, home: &Path, unsigned: ResponseTemplate) {
-    mount_artifact(server, Artifact::default(), Some(SIGNED_IN)).await;
-    Mock::given(method("GET")).respond_with(unsigned).mount(server).await;
-
+  async fn pull_from(server: &MockServer, home: &Path) -> Result<Vec<u8>, ResolveError> {
     let host = server.address().to_string();
     let dir = tempfile::tempdir().unwrap();
     let cache = cache_at(&dir, &Arc::new(AtomicU64::new(1_000)));
@@ -312,9 +310,49 @@ mod tests {
       &cache,
       None,
     )
-    .await
-    .unwrap();
-    assert_eq!(std::fs::read(resolved.wasm_path).unwrap(), WASM);
+    .await?;
+    Ok(std::fs::read(resolved.wasm_path).unwrap())
+  }
+
+  async fn assert_signed_in_pull(server: &MockServer, home: &Path, authorization: (&str, &str), unsigned: ResponseTemplate) {
+    mount_artifact(server, Artifact::default(), Some(authorization)).await;
+    Mock::given(method("GET")).respond_with(unsigned).mount(server).await;
+    assert_eq!(pull_from(server, home).await.unwrap(), WASM);
+  }
+
+  #[tokio::test]
+  async fn a_stored_token_works_with_a_basic_challenge() {
+    let server = MockServer::start().await;
+    let home = tempfile::tempdir().unwrap();
+    store_token(&server, home.path());
+    assert_signed_in_pull(&server, home.path(), BASIC, basic_challenge()).await;
+  }
+
+  async fn refuse_login(server: &MockServer, home: &Path) {
+    store_token(server, home);
+    Mock::given(method("GET"))
+      .and(path("/v2/token"))
+      .respond_with(ResponseTemplate::new(401))
+      .mount(server)
+      .await;
+    Mock::given(method("GET"))
+      .and(path("/v2/"))
+      .respond_with(challenge(server))
+      .mount(server)
+      .await;
+  }
+
+  #[tokio::test]
+  async fn a_private_plugin_with_a_refused_login_is_an_auth_error() {
+    let server = MockServer::start().await;
+    let home = tempfile::tempdir().unwrap();
+    refuse_login(&server, home.path()).await;
+    Mock::given(method("GET"))
+      .respond_with(challenge(&server))
+      .mount(&server)
+      .await;
+    let err = pull_from(&server, home.path()).await.unwrap_err();
+    assert!(matches!(err, ResolveError::Auth(_)), "{err:?}");
   }
 
   #[tokio::test]
@@ -322,7 +360,7 @@ mod tests {
     let server = MockServer::start().await;
     let home = tempfile::tempdir().unwrap();
     sign_in(&server, home.path()).await;
-    assert_signed_in_pull(&server, home.path(), challenge(&server)).await;
+    assert_signed_in_pull(&server, home.path(), SIGNED_IN, challenge(&server)).await;
   }
 
   #[tokio::test]
@@ -351,7 +389,7 @@ mod tests {
       .mount(&server)
       .await;
     let unsigned = ResponseTemplate::new(401).insert_header("WWW-Authenticate", realm.as_str());
-    assert_signed_in_pull(&server, home.path(), unsigned).await;
+    assert_signed_in_pull(&server, home.path(), SIGNED_IN, unsigned).await;
   }
 
   #[tokio::test]
@@ -540,34 +578,19 @@ mod tests {
 
   #[tokio::test]
   async fn a_registry_that_signs_in_on_another_server_is_an_auth_error() {
-    let token_server = MockServer::builder().disable_request_recording().start().await;
-    Mock::given(any())
-      .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({ "token": "registry-jwt" })))
-      .expect(0)
-      .mount(&token_server)
-      .await;
+    let token_server = unused_token_server().await;
     let server = MockServer::start().await;
     Mock::given(any()).respond_with(challenge(&token_server)).mount(&server).await;
-    let host = server.address().to_string();
     let home = tempfile::tempdir().unwrap();
     store_token(&server, home.path());
-    let dir = tempfile::tempdir().unwrap();
-    let cache = cache_at(&dir, &Arc::new(AtomicU64::new(1_000)));
 
-    let err = resolve_with(
-      &OciClient::with_plain_http_for(&host),
-      home.path(),
-      &format!("{host}/w/plugin:1.0.0"),
-      &opts(false),
-      &cache,
-      None,
-    )
-    .await
-    .unwrap_err();
+    let err = pull_from(&server, home.path()).await.unwrap_err();
 
     token_server.verify().await;
-    let expected = "the registry asks to sign in on another server and Moonlit does not send credentials there";
-    assert!(matches!(&err, ResolveError::Auth(message) if message == expected), "{err:?}");
+    assert!(
+      matches!(&err, ResolveError::Auth(message) if message == REFUSED_SIGN_IN),
+      "{err:?}"
+    );
   }
 
   #[tokio::test]

@@ -114,8 +114,13 @@ mod tests {
   use crate::plugin::artifact::LAYER_MEDIA_TYPE;
   use crate::plugin::artifact::tests::metadata;
   use crate::plugin::resolver::oci::CONFIG_MEDIA_TYPE;
+  use crate::plugin::resolver::tests::{
+    BASIC, REFUSED_SIGN_IN, SIGNED_IN, basic_challenge, challenge, store_token, token_exchange, unused_token_server,
+  };
   use crate::plugin::world::WorldError;
   use crate::plugin::world::tests::component_importing;
+  use wiremock::matchers::{any, header, method, path};
+  use wiremock::{Mock, MockServer, ResponseTemplate};
 
   enum MockOutcome {
     Ok { manifest_url: String },
@@ -229,49 +234,67 @@ mod tests {
     assert!(matches!(result, Err(PublishError::InvalidReference(_))), "{result:?}");
   }
 
-  async fn push_registry() -> (wiremock::MockServer, String) {
-    use wiremock::matchers::{method, path};
-    use wiremock::{Mock, MockServer, ResponseTemplate};
+  async fn push_registry() -> MockServer {
     let server = MockServer::start().await;
-    let host = server.address().to_string();
     Mock::given(method("GET"))
       .and(path("/v2/"))
       .respond_with(ResponseTemplate::new(200))
       .mount(&server)
       .await;
-    (server, host)
+    server
+  }
+
+  async fn mount_uploads(server: &MockServer, authorization: Option<(&str, &str)>) {
+    let session = "/v2/w/git/blobs/uploads/session";
+    for (verb, route, response) in [
+      (
+        "POST",
+        "/v2/w/git/blobs/uploads/",
+        ResponseTemplate::new(202).insert_header("Location", session),
+      ),
+      (
+        "PATCH",
+        session,
+        ResponseTemplate::new(202)
+          .insert_header("Location", session)
+          .insert_header("Range", "0-8"),
+      ),
+      (
+        "PUT",
+        session,
+        ResponseTemplate::new(201).insert_header("Location", "/v2/w/git/blobs/sha256:blob"),
+      ),
+      (
+        "PUT",
+        "/v2/w/git/manifests/2.0.0",
+        ResponseTemplate::new(201).insert_header("Location", "/v2/w/git/manifests/sha256:feed"),
+      ),
+    ] {
+      let mut request = Mock::given(method(verb)).and(path(route));
+      if let Some((key, value)) = authorization {
+        request = request.and(header(key, value));
+      }
+      request.respond_with(response).mount(server).await;
+    }
+  }
+
+  async fn push_to(server: &MockServer, home: &Path) -> Result<PublishOutcome, PublishError> {
+    let host = server.address().to_string();
+    publish_plugin(
+      &format!("{host}/w/git:2.0.0"),
+      component_importing(&["0.4.0"]),
+      metadata(),
+      home,
+      &OciPushClient::with_plain_http_for(&host),
+    )
+    .await
   }
 
   #[tokio::test]
   async fn oci_push_client_uploads_blobs_and_the_manifest() {
-    use wiremock::matchers::{method, path};
-    use wiremock::{Mock, ResponseTemplate};
-    let (server, host) = push_registry().await;
-    let session = "/v2/w/git/blobs/uploads/session";
-    Mock::given(method("POST"))
-      .and(path("/v2/w/git/blobs/uploads/"))
-      .respond_with(ResponseTemplate::new(202).insert_header("Location", session))
-      .mount(&server)
-      .await;
-    Mock::given(method("PATCH"))
-      .and(path(session))
-      .respond_with(
-        ResponseTemplate::new(202)
-          .insert_header("Location", session)
-          .insert_header("Range", "0-8"),
-      )
-      .mount(&server)
-      .await;
-    Mock::given(method("PUT"))
-      .and(path(session))
-      .respond_with(ResponseTemplate::new(201).insert_header("Location", "/v2/w/git/blobs/sha256:blob"))
-      .mount(&server)
-      .await;
-    Mock::given(method("PUT"))
-      .and(path("/v2/w/git/manifests/2.0.0"))
-      .respond_with(ResponseTemplate::new(201).insert_header("Location", "/v2/w/git/manifests/sha256:feed"))
-      .mount(&server)
-      .await;
+    let server = push_registry().await;
+    let host = server.address().to_string();
+    mount_uploads(&server, None).await;
     let home = tempfile::tempdir().unwrap();
 
     let wasm = component_importing(&["0.4.0"]);
@@ -293,78 +316,63 @@ mod tests {
 
   #[tokio::test]
   async fn oci_push_client_exchanges_a_stored_token_through_the_challenge() {
-    use crate::plugin::resolver::tests::{SIGNED_IN, challenge, sign_in};
-    use wiremock::matchers::{header, method, path};
-    use wiremock::{Mock, MockServer, ResponseTemplate};
-    let server = MockServer::start().await;
-    let host = server.address().to_string();
+    let server = push_registry().await;
     let home = tempfile::tempdir().unwrap();
-    sign_in(&server, home.path()).await;
-    let session = "/v2/w/git/blobs/uploads/session";
-    Mock::given(method("POST"))
-      .and(path("/v2/w/git/blobs/uploads/"))
-      .and(header(SIGNED_IN.0, SIGNED_IN.1))
-      .respond_with(ResponseTemplate::new(202).insert_header("Location", session))
-      .mount(&server)
-      .await;
-    Mock::given(method("PATCH"))
-      .and(path(session))
-      .and(header(SIGNED_IN.0, SIGNED_IN.1))
-      .respond_with(
-        ResponseTemplate::new(202)
-          .insert_header("Location", session)
-          .insert_header("Range", "0-8"),
-      )
-      .mount(&server)
-      .await;
-    Mock::given(method("PUT"))
-      .and(path(session))
-      .and(header(SIGNED_IN.0, SIGNED_IN.1))
-      .respond_with(ResponseTemplate::new(201).insert_header("Location", "/v2/w/git/blobs/sha256:blob"))
-      .mount(&server)
-      .await;
-    Mock::given(method("PUT"))
-      .and(path("/v2/w/git/manifests/2.0.0"))
-      .and(header(SIGNED_IN.0, SIGNED_IN.1))
-      .respond_with(ResponseTemplate::new(201).insert_header("Location", "/v2/w/git/manifests/sha256:feed"))
-      .mount(&server)
-      .await;
+    store_token(&server, home.path());
+    token_exchange(any()).mount(&server).await;
+    mount_uploads(&server, Some(SIGNED_IN)).await;
     Mock::given(method("POST"))
       .and(path("/v2/w/git/blobs/uploads/"))
       .respond_with(challenge(&server))
       .mount(&server)
       .await;
 
-    let outcome = publish_plugin(
-      &format!("{host}/w/git:2.0.0"),
-      component_importing(&["0.4.0"]),
-      metadata(),
-      home.path(),
-      &OciPushClient::with_plain_http_for(&host),
-    )
-    .await
-    .unwrap();
-
+    let outcome = push_to(&server, home.path()).await.unwrap();
     assert_eq!(outcome.digest, "sha256:feed");
   }
 
+  #[tokio::test]
+  async fn publishing_with_a_basic_challenge_uses_the_stored_token() {
+    let server = MockServer::start().await;
+    let home = tempfile::tempdir().unwrap();
+    store_token(&server, home.path());
+    mount_uploads(&server, Some(BASIC)).await;
+    Mock::given(any()).respond_with(basic_challenge()).mount(&server).await;
+
+    let outcome = push_to(&server, home.path()).await.unwrap();
+    assert_eq!(outcome.digest, "sha256:feed");
+  }
+
+  #[tokio::test]
+  async fn publishing_with_a_refused_sign_in_address_is_an_auth_error() {
+    let token_server = unused_token_server().await;
+    let server = MockServer::start().await;
+    let home = tempfile::tempdir().unwrap();
+    store_token(&server, home.path());
+    for (verb, route) in [("GET", "/v2/"), ("POST", "/v2/w/git/blobs/uploads/")] {
+      Mock::given(method(verb))
+        .and(path(route))
+        .respond_with(challenge(&token_server))
+        .mount(&server)
+        .await;
+    }
+
+    let err = push_to(&server, home.path()).await.unwrap_err();
+    token_server.verify().await;
+    assert!(
+      matches!(&err, PublishError::Auth(message) if message == REFUSED_SIGN_IN),
+      "{err:?}"
+    );
+  }
+
   async fn push_failing_with(status: u16) -> Result<PublishOutcome, PublishError> {
-    use wiremock::matchers::method;
-    use wiremock::{Mock, ResponseTemplate};
-    let (server, host) = push_registry().await;
+    let server = push_registry().await;
     Mock::given(method("POST"))
       .respond_with(ResponseTemplate::new(status).set_body_string("nope"))
       .mount(&server)
       .await;
     let home = tempfile::tempdir().unwrap();
-    publish_plugin(
-      &format!("{host}/w/git:2.0.0"),
-      component_importing(&["0.4.0"]),
-      metadata(),
-      home.path(),
-      &OciPushClient::with_plain_http_for(&host),
-    )
-    .await
+    push_to(&server, home.path()).await
   }
 
   #[tokio::test]
