@@ -207,6 +207,42 @@ impl Middleware for HttpPost {
     }
 }
 
+#[derive(Deserialize, Default, schemars::JsonSchema)]
+#[serde(default)]
+struct ReadFileInput {
+    path: String,
+}
+
+#[derive(Serialize, schemars::JsonSchema)]
+struct ReadFileOutput {
+    path: String,
+    text: String,
+    working_dir: String,
+}
+
+#[derive(Default)]
+struct ReadFile;
+impl Middleware for ReadFile {
+    const NAME: &'static str = "read-file";
+    const DESCRIPTION: &'static str = "read a text file in the plugin working directory";
+    type Input = ReadFileInput;
+    type Output = ReadFileOutput;
+    fn execute(&self, ctx: &Context, input: Self::Input) -> MiddlewareResult<Self::Output> {
+        let path = match ctx.file_path(&input.path) {
+            Ok(path) => path,
+            Err(error) => return MiddlewareResult::failure(error.to_string()),
+        };
+        match std::fs::read_to_string(&path) {
+            Ok(text) => MiddlewareResult::ok(ReadFileOutput {
+                path: path.display().to_string(),
+                text,
+                working_dir: ctx.working_dir().to_string(),
+            }),
+            Err(error) => MiddlewareResult::failure(format!("cannot read {}: {error}", path.display())),
+        }
+    }
+}
+
 /// Output published by `read-env`: the observed `SAMPLE_ENV` value. The runtime
 /// output key must stay `SAMPLE_ENV`, so the field is renamed on serialization.
 #[derive(Serialize, schemars::JsonSchema)]
@@ -231,5 +267,5 @@ impl Middleware for ReadEnv {
 moonlit_plugin! {
     name: "pdk-sample",
     icon: "icon.png",
-    middlewares: [Echo, Fail, RunEcho, SpawnEcho, HttpGet, HttpPost, ReadEnv],
+    middlewares: [Echo, Fail, RunEcho, SpawnEcho, HttpGet, HttpPost, ReadFile, ReadEnv],
 }

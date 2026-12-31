@@ -5,6 +5,35 @@
 //! in a native test.
 
 use std::any::Any;
+use std::fmt;
+use std::path::{Path, PathBuf};
+
+/// Why [`Context::file_path`] rejected a file name.
+#[derive(Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum FilePathError {
+  /// The name is empty or contains only whitespace.
+  Blank,
+  /// The name contains a NUL byte.
+  Nul,
+  /// The name starts with a separator or contains a colon.
+  NotRelative,
+  /// A path segment is `..`.
+  Parent,
+}
+
+impl fmt::Display for FilePathError {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    f.write_str(match self {
+      Self::Blank => "file path must not be blank",
+      Self::Nul => "file path must not contain NUL",
+      Self::NotRelative => "file path must be relative and contain no colon",
+      Self::Parent => "file path must not contain a parent segment",
+    })
+  }
+}
+
+impl std::error::Error for FilePathError {}
 
 /// Log severity surfaced to the CLI renderer.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -95,6 +124,36 @@ impl<'a> Context<'a> {
   pub fn working_dir(&self) -> &str {
     &self.working_dir
   }
+
+  /// Returns the path a plugin can use for file I/O in its working directory.
+  /// Native code joins the name to [`Self::working_dir`]. A WebAssembly
+  /// component uses the name unchanged, relative to the preopened directory.
+  /// Use [`Self::working_dir`] for the host path of a child process.
+  ///
+  /// Both `/` and `\` count as separators for validation. The name must be
+  /// relative and nonblank, with no NUL, colon or `..` segment. Its spelling
+  /// stays intact. This check does no I/O, resolves no symlinks and grants
+  /// no access. The file need not exist.
+  pub fn file_path(&self, relative: &str) -> Result<PathBuf, FilePathError> {
+    if relative.trim().is_empty() {
+      return Err(FilePathError::Blank);
+    }
+    if relative.contains('\0') {
+      return Err(FilePathError::Nul);
+    }
+    if relative.starts_with(['/', '\\']) || relative.contains(':') {
+      return Err(FilePathError::NotRelative);
+    }
+    if relative.split(['/', '\\']).any(|part| part == "..") {
+      return Err(FilePathError::Parent);
+    }
+    Ok(if cfg!(target_arch = "wasm32") {
+      PathBuf::from(relative)
+    } else {
+      Path::new(self.working_dir()).join(relative)
+    })
+  }
+
   #[must_use]
   pub fn step_name(&self) -> &str {
     &self.step_name
@@ -166,6 +225,76 @@ impl<'a> Context<'a> {
 mod tests {
   use super::*;
   use crate::testing::MockHost;
+
+  #[test]
+  fn file_path_accepts_relative_names() {
+    let host = MockHost::new();
+    let ctx = Context::new(&host, "work".into(), "read".into());
+    for name in [
+      ".",
+      ".env",
+      "dir/file",
+      "missing/leaf",
+      " x ",
+      " . ",
+      "a/ /b",
+      "é/版本",
+      "a..b",
+      "./x",
+      "a//b/",
+      r"a\\b\",
+      " .. ",
+    ] {
+      let expected = std::path::Path::new("work").join(name);
+      assert_eq!(ctx.file_path(name).unwrap().as_os_str(), expected.as_os_str(), "{name:?}");
+    }
+  }
+
+  #[test]
+  fn file_path_rejects_invalid_names() {
+    use crate::FilePathError;
+
+    let host = MockHost::new();
+    let ctx = Context::new(&host, "work".into(), "read".into());
+    let long = "dir/".repeat(1024);
+    let late_colon = format!("{long}file:stream");
+    let late_parent = format!("{long}..");
+    let cases: &[(FilePathError, &str, &[&str])] = &[
+      (
+        FilePathError::Blank,
+        "file path must not be blank",
+        &["", " \t\n", "\u{3000}"],
+      ),
+      (FilePathError::Nul, "file path must not contain NUL", &["a\0b", "/..\0:x"]),
+      (
+        FilePathError::NotRelative,
+        "file path must be relative and contain no colon",
+        &[
+          "/x",
+          r"\x",
+          "//host/x",
+          r"\\host\x",
+          "C:x",
+          r"C:\x",
+          "a/b:c",
+          "../x:y",
+          &late_colon,
+        ],
+      ),
+      (
+        FilePathError::Parent,
+        "file path must not contain a parent segment",
+        &["..", "../x", "a/..", r"a\..\b", r"a\../b", r"a/..\b", &late_parent],
+      ),
+    ];
+    for (expected, message, names) in cases {
+      for &name in *names {
+        let error = ctx.file_path(name).unwrap_err();
+        assert_eq!(&error, expected, "{name:?}");
+        assert_eq!(error.to_string(), *message, "{name:?}");
+      }
+    }
+  }
 
   #[test]
   fn log_and_progress_route_to_host() {
