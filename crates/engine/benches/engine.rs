@@ -144,6 +144,54 @@ fn execute_middleware(c: &mut Criterion) {
   }
 }
 
+fn pdk_file_path(c: &mut Criterion) {
+  let rt = Runtime::new().expect("tokio runtime");
+  let (engine, _cache) = engine();
+  let root = tempfile::tempdir().expect("working directory");
+  std::fs::write(root.path().join("inside.txt"), "inside").expect("write fixture");
+  let config = PluginInstanceConfig {
+    working_directory: root.path().to_path_buf(),
+    permissions: Permissions {
+      filesystem: FilesystemAccess::ReadOnly,
+      ..Permissions::deny()
+    },
+    config_view: serde_json::json!({}),
+    env_snapshot: vec![],
+  };
+  let mut instance = rt
+    .block_on(Plugin::instantiate(&engine, PDK_SAMPLE, config, Arc::new(NullSink)))
+    .expect("instantiate");
+  rt.block_on(instance.init(&serde_json::json!({}))).expect("init");
+  let context = release_context("read");
+  let valid = serde_json::json!({ "path": "inside.txt" });
+  let invalid = serde_json::json!({ "path": "../inside.txt" });
+  let mut execute = |ctx, input: &serde_json::Value| {
+    rt.block_on(instance.execute("read-file", ctx, black_box(input)))
+      .expect("execute")
+  };
+
+  let read = execute(context.clone(), &valid);
+  assert!(read.successful, "{read:?}");
+  let output: std::collections::HashMap<_, _> = read.output.into_iter().collect();
+  assert_eq!(output["path"], "inside.txt");
+  assert_eq!(output["text"], "inside");
+  assert_eq!(output["working_dir"], context.working_directory);
+  let refused = execute(context.clone(), &invalid);
+  assert!(!refused.successful);
+  assert_eq!(
+    refused.error_message.as_deref(),
+    Some("file path must not contain a parent segment")
+  );
+  assert!(refused.output.is_empty());
+
+  let mut group = c.benchmark_group("pdk_file_path");
+  for (name, input) in [("read", &valid), ("refused", &invalid)] {
+    group.bench_function(name, |b| {
+      b.iter_batched(|| context.clone(), |ctx| execute(ctx, input), BatchSize::SmallInput);
+    });
+  }
+}
+
 fn plugin_http_get(c: &mut Criterion) {
   let rt = Runtime::new().expect("tokio runtime");
   let (engine, _cache) = engine();
@@ -621,6 +669,7 @@ criterion_group!(
   parse_release_config,
   load_plugin,
   execute_middleware,
+  pdk_file_path,
   compute_in_plugin,
   stop_at_cpu_time_limit,
   stop_at_elapsed_limit,

@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use moonlit_engine::pipeline::config::Permissions;
+use moonlit_engine::pipeline::config::{FilesystemAccess, Permissions};
 use moonlit_engine::plugin::host::{NullSink, ReleaseContext};
 use moonlit_engine::plugin::{Plugin, PluginInstance, PluginInstanceConfig};
 
@@ -75,4 +75,63 @@ async fn execute_fail_reports_error() {
     .expect("execute call Ok (result carries the failure)");
   assert!(!result.successful);
   assert_eq!(result.error_message.as_deref(), Some("intentional failure"));
+}
+
+#[tokio::test]
+async fn file_path_reads_only_the_preopen() {
+  let root = tempfile::tempdir().unwrap();
+  std::fs::write(root.path().join("inside.txt"), "inside").unwrap();
+  std::fs::create_dir(root.path().join("decoy")).unwrap();
+  std::fs::write(root.path().join("decoy/inside.txt"), "wrong").unwrap();
+
+  let eng = moonlit_engine::engine::Engine::try_default().unwrap();
+  let instantiate = |permissions| {
+    let config = PluginInstanceConfig {
+      working_directory: root.path().to_path_buf(),
+      permissions,
+      config_view: serde_json::json!({}),
+      env_snapshot: vec![],
+    };
+    Plugin::instantiate(&eng, FIXTURE, config, Arc::new(NullSink))
+  };
+  let mut reader = instantiate(Permissions {
+    filesystem: FilesystemAccess::ReadOnly,
+    ..Permissions::deny()
+  })
+  .await
+  .unwrap();
+  let context = ReleaseContext {
+    working_directory: "decoy".into(),
+    step_name: "read".into(),
+  };
+  let input = serde_json::json!({ "path": "inside.txt" });
+  let read = reader.execute("read-file", context.clone(), &input).await.unwrap();
+  assert!(read.successful, "{read:?}");
+  let output: std::collections::HashMap<_, _> = read.output.into_iter().collect();
+  assert_eq!(output["path"], "inside.txt", "{output:?}");
+  assert_eq!(output["text"], "inside");
+  assert_eq!(output["working_dir"], "decoy");
+
+  let spelled = serde_json::json!({ "path": ".//inside.txt" });
+  let read = reader.execute("read-file", context.clone(), &spelled).await.unwrap();
+  assert!(read.successful, "{read:?}");
+  let output: std::collections::HashMap<_, _> = read.output.into_iter().collect();
+  assert_eq!(output["path"], ".//inside.txt", "{output:?}");
+  assert_eq!(output["text"], "inside");
+
+  let invalid = serde_json::json!({ "path": "../inside.txt" });
+  let refused = reader.execute("read-file", context.clone(), &invalid).await.unwrap();
+  assert!(!refused.successful);
+  assert_eq!(
+    refused.error_message.as_deref(),
+    Some("file path must not contain a parent segment")
+  );
+  assert!(refused.output.is_empty());
+
+  let mut ungranted = instantiate(Permissions::deny()).await.unwrap();
+  let denied = ungranted.execute("read-file", context, &input).await.unwrap();
+  assert!(!denied.successful);
+  assert!(denied.output.is_empty());
+  let error = denied.error_message.unwrap();
+  assert!(error.starts_with("cannot read inside.txt: "), "{error}");
 }
