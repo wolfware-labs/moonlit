@@ -36,7 +36,7 @@ pub(crate) mod tests {
 
   pub(crate) const BASIC: (&str, &str) = ("Authorization", "Basic dG9rZW46bWxwX3NlY3JldA==");
   pub(crate) const REFUSED_SIGN_IN: &str =
-    "the registry asks to sign in on another server and Moonlit does not send credentials there";
+    "the registry asks to sign in at an address Moonlit does not trust, so no credentials were sent there";
 
   pub(crate) fn basic_challenge() -> ResponseTemplate {
     ResponseTemplate::new(401).insert_header("WWW-Authenticate", r#"Basic realm="registry""#)
