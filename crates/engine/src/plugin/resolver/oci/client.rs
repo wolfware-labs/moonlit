@@ -5,6 +5,7 @@ use oci_client::errors::{OciDistributionError, OciErrorCode};
 use oci_client::manifest::{OciDescriptor, OciImageManifest};
 use oci_client::secrets::RegistryAuth;
 use oci_client::{Client, Reference, RegistryOperation};
+use std::collections::HashMap;
 use std::time::Duration;
 
 pub struct OciClient(Client);
@@ -42,12 +43,29 @@ impl OciClient {
   }
 }
 
+/// These registries use a separate server for sign-in. Each entry trusts only the listed HTTPS origin.
+const SIGN_IN_ORIGINS: [(&str, &str); 2] = [
+  ("registry.gitlab.com", "https://gitlab.com"),
+  ("registry.digitalocean.com", "https://api.digitalocean.com"),
+];
+
+fn trusted_token_origins() -> HashMap<String, Vec<reqwest::Url>> {
+  SIGN_IN_ORIGINS
+    .iter()
+    .map(|(registry, origin)| {
+      let origin = reqwest::Url::parse(origin).expect("every sign-in origin is a valid URL");
+      ((*registry).to_string(), vec![origin])
+    })
+    .collect()
+}
+
 #[must_use]
 pub(crate) fn client_config(protocol: ClientProtocol, connect: Duration, read: Duration) -> ClientConfig {
   ClientConfig {
     protocol,
     connect_timeout: Some(connect),
     read_timeout: Some(read),
+    trusted_token_origins: trusted_token_origins(),
     ..Default::default()
   }
 }
@@ -112,6 +130,23 @@ impl OciClient {
 mod tests {
   use super::*;
   use crate::plugin::resolver::tests::stalling_server;
+
+  #[test]
+  fn client_config_trusts_the_sign_in_server_of_registries_that_use_another_one() {
+    let config = client_config(ClientProtocol::default(), CONNECT_TIMEOUT, READ_TIMEOUT);
+    let origins = |registry: &str| -> Vec<&str> {
+      config
+        .trusted_token_origins
+        .get(registry)
+        .into_iter()
+        .flatten()
+        .map(reqwest::Url::as_str)
+        .collect()
+    };
+    assert_eq!(origins("registry.gitlab.com"), ["https://gitlab.com/"]);
+    assert_eq!(origins("registry.digitalocean.com"), ["https://api.digitalocean.com/"]);
+    assert_eq!(config.trusted_token_origins.len(), 2);
+  }
 
   #[test]
   fn client_config_sets_both_timeouts() {
