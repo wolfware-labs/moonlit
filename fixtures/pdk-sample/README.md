@@ -14,8 +14,10 @@ reflects source changes. The file holds both paths.
 
     rustup target add wasm32-wasip2 --toolchain 1.97.0
     cd fixtures/pdk-sample
+    cargo +1.97.0 update --workspace
     cargo +1.97.0 build --locked --target wasm32-wasip2 --release
     cp target/wasm32-wasip2/release/pdk_sample.wasm ../../crates/engine/tests/fixtures/pdk_sample.wasm
 
 Verify with `wasm-tools validate`
 and `wasm-tools print <wasm> | head -1` (must start with `(component`).
+Commit the refreshed `Cargo.lock` with the component.
