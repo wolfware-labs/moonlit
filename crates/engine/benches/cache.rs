@@ -2,10 +2,12 @@ use std::hint::black_box;
 
 use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
 use moonlit_engine::cache::{Cache, PluginMeta, SystemClock};
+use moonlit_engine::plugin::permissions::{DeclaredPermission, PermissionKind};
+use moonlit_engine::plugin::publish::{OciPushClient, PluginArtifactMetadata, publish_plugin};
 use moonlit_engine::plugin::resolver::{PluginSource, ResolveError, ResolveOptions, resolve};
 use sha2::{Digest, Sha256};
 use tokio::runtime::Runtime;
-use wiremock::matchers::{method, path};
+use wiremock::matchers::{header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const FIXTURE: &[u8] = include_bytes!("../tests/fixtures/test_plugin.wasm");
@@ -74,6 +76,82 @@ fn pull_oci_plugin(c: &mut Criterion) {
 
   c.bench_function("pull_oci_plugin", |b| {
     b.iter_batched(empty_cache, pull, BatchSize::PerIteration);
+  });
+}
+
+async fn publishing_registry() -> MockServer {
+  let server = MockServer::builder().disable_request_recording().start().await;
+  let realm = format!(r#"Bearer realm="{}/v2/token",service="registry""#, server.uri());
+  Mock::given(method("GET"))
+    .and(path("/v2/"))
+    .respond_with(ResponseTemplate::new(401).insert_header("WWW-Authenticate", realm.as_str()))
+    .mount(&server)
+    .await;
+  Mock::given(method("GET"))
+    .and(path("/v2/token"))
+    .and(header("Authorization", "Basic dG9rZW46bWxwX3NlY3JldA=="))
+    .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({ "token": "registry-jwt" })))
+    .mount(&server)
+    .await;
+
+  let session = "/v2/w/plugin/blobs/uploads/session";
+  for (verb, route, status, location) in [
+    ("POST", "/v2/w/plugin/blobs/uploads/", 202, session),
+    ("PATCH", session, 202, session),
+    ("PUT", session, 201, "/v2/w/plugin/blobs/sha256:blob"),
+    (
+      "PUT",
+      "/v2/w/plugin/manifests/0.1.0",
+      201,
+      "/v2/w/plugin/manifests/sha256:feed",
+    ),
+  ] {
+    Mock::given(method(verb))
+      .and(path(route))
+      .and(header("Authorization", "Bearer registry-jwt"))
+      .respond_with(ResponseTemplate::new(status).insert_header("Location", location))
+      .mount(&server)
+      .await;
+  }
+  server
+}
+
+fn publish_oci_plugin(c: &mut Criterion) {
+  let rt = Runtime::new().expect("tokio runtime");
+  let server = rt.block_on(publishing_registry());
+  let host = server.address().to_string();
+  let reference = format!("{host}/w/plugin:0.1.0");
+  let home = tempfile::tempdir().expect("registry home");
+  let config = home.path().join(".config/moonlit");
+  std::fs::create_dir_all(&config).expect("config dir");
+  std::fs::write(
+    config.join("credentials.toml"),
+    format!("[registries.\"{host}\"]\ntoken = \"mlp_secret\"\n"),
+  )
+  .expect("store token");
+  let meta = PluginArtifactMetadata {
+    plugin_name: "test-plugin".to_string(),
+    version: "0.1.0".to_string(),
+    description: "benchmark".to_string(),
+    source: Some("https://example.com/test-plugin".to_string()),
+    licenses: Some("MIT".to_string()),
+    middlewares: vec!["log-and-output".to_string(), "run-process".to_string()],
+    sdk_version: Some("0.3.0".to_string()),
+    permissions: vec![DeclaredPermission {
+      kind: PermissionKind::Network,
+      values: vec!["api.example.com".to_string()],
+      reason: "benchmark".to_string(),
+      optional: false,
+    }],
+  };
+  let setup = || (OciPushClient::with_plain_http_for(&host), FIXTURE.to_vec(), meta.clone());
+  let publish = |(client, wasm, meta): (OciPushClient, Vec<u8>, PluginArtifactMetadata)| {
+    rt.block_on(publish_plugin(black_box(&reference), wasm, meta, home.path(), &client))
+      .expect("publish")
+  };
+  assert_eq!(publish(setup()).digest, "sha256:feed");
+  c.bench_function("publish_oci_plugin", |b| {
+    b.iter_batched(setup, publish, BatchSize::PerIteration);
   });
 }
 
@@ -152,5 +230,5 @@ fn clean_cache(c: &mut Criterion) {
   });
 }
 
-criterion_group!(benches, pull_oci_plugin, clean_cache, refuse_oci_plugin);
+criterion_group!(benches, pull_oci_plugin, publish_oci_plugin, clean_cache, refuse_oci_plugin);
 criterion_main!(benches);

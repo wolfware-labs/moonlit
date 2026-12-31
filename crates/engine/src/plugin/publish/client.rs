@@ -5,7 +5,7 @@ use crate::plugin::resolver::oci::client::client_config;
 use crate::plugin::resolver::{CONNECT_TIMEOUT, READ_TIMEOUT};
 use oci_client::client::{ClientConfig, ClientProtocol, PushResponse};
 use oci_client::secrets::RegistryAuth;
-use oci_client::{Client, Reference};
+use oci_client::{Client, Reference, RegistryOperation};
 use std::path::Path;
 
 #[allow(async_fn_in_trait)]
@@ -39,10 +39,9 @@ fn push_config(protocol: ClientProtocol) -> ClientConfig {
   client_config(protocol, CONNECT_TIMEOUT, READ_TIMEOUT)
 }
 
-#[cfg(test)]
 impl OciPushClient {
   #[must_use]
-  fn with_plain_http_for(registry: &str) -> Self {
+  pub fn with_plain_http_for(registry: &str) -> Self {
     Self(Client::new(push_config(ClientProtocol::HttpsExcept(vec![
       registry.to_string(),
     ]))))
@@ -56,6 +55,7 @@ impl PushClient for OciPushClient {
     auth: &RegistryAuth,
     artifact: &PluginArtifact,
   ) -> Result<PushResponse, PublishError> {
+    let _ = self.0.auth(reference, auth, RegistryOperation::Push).await;
     self
       .0
       .push(
@@ -115,7 +115,7 @@ mod tests {
   use crate::plugin::artifact::tests::metadata;
   use crate::plugin::resolver::oci::CONFIG_MEDIA_TYPE;
   use crate::plugin::resolver::tests::{
-    BASIC, REFUSED_SIGN_IN, SIGNED_IN, basic_challenge, challenge, store_token, token_exchange, unused_token_server,
+    BASIC, REFUSED_SIGN_IN, SIGNED_IN, basic_challenge, challenge, sign_in, store_token, token_exchange, unused_token_server,
   };
   use crate::plugin::world::WorldError;
   use crate::plugin::world::tests::component_importing;
@@ -324,6 +324,22 @@ mod tests {
     Mock::given(method("POST"))
       .and(path("/v2/w/git/blobs/uploads/"))
       .respond_with(challenge(&server))
+      .mount(&server)
+      .await;
+
+    let outcome = push_to(&server, home.path()).await.unwrap();
+    assert_eq!(outcome.digest, "sha256:feed");
+  }
+
+  #[tokio::test]
+  async fn a_registry_that_forbids_unsigned_uploads_gets_the_stored_login() {
+    let server = MockServer::start().await;
+    let home = tempfile::tempdir().unwrap();
+    sign_in(&server, home.path()).await;
+    mount_uploads(&server, Some(SIGNED_IN)).await;
+    Mock::given(method("POST"))
+      .and(path("/v2/w/git/blobs/uploads/"))
+      .respond_with(ResponseTemplate::new(403))
       .mount(&server)
       .await;
 
