@@ -2,7 +2,7 @@ use std::hint::black_box;
 
 use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
 use moonlit_engine::cache::{Cache, PluginMeta, SystemClock};
-use moonlit_engine::plugin::resolver::{PluginSource, ResolveOptions, resolve};
+use moonlit_engine::plugin::resolver::{PluginSource, ResolveError, ResolveOptions, resolve};
 use sha2::{Digest, Sha256};
 use tokio::runtime::Runtime;
 use wiremock::matchers::{method, path};
@@ -77,6 +77,47 @@ fn pull_oci_plugin(c: &mut Criterion) {
   });
 }
 
+async fn refusing_registry(response: ResponseTemplate) -> MockServer {
+  let server = MockServer::builder().disable_request_recording().start().await;
+  Mock::given(method("GET")).respond_with(response).mount(&server).await;
+  server
+}
+
+fn refuse_oci_plugin(c: &mut Criterion) {
+  let rt = Runtime::new().expect("tokio runtime");
+  let options = ResolveOptions::default();
+  let body = r#"{"errors":[{"code":"ARTIFACT_LOCKED","message":"artifact is locked"}]}"#;
+  let challenge = r#"Bearer realm="https://auth.example.com/token",service="registry""#;
+  let mut group = c.benchmark_group("refuse_oci_plugin");
+  for (name, response) in [
+    ("forbidden", ResponseTemplate::new(403).set_body_string(body)),
+    ("missing", ResponseTemplate::new(404).set_body_string(body)),
+    (
+      "foreign_sign_in",
+      ResponseTemplate::new(401).insert_header("WWW-Authenticate", challenge),
+    ),
+  ] {
+    let server = rt.block_on(refusing_registry(response));
+    let source = PluginSource::Oci(format!("{}/w/plugin:1.0.0", server.address()));
+    let pull = |(dir, cache): (tempfile::TempDir, Cache)| {
+      let err = rt.block_on(resolve(black_box(&source), &options, &cache, None)).unwrap_err();
+      (dir, black_box(err))
+    };
+    let (_, err) = pull(empty_cache());
+    assert!(
+      matches!(
+        (name, &err),
+        ("missing", ResolveError::NotFound(_)) | ("forbidden" | "foreign_sign_in", ResolveError::Auth(_))
+      ),
+      "{name}: {err:?}"
+    );
+    group.bench_function(name, |b| {
+      b.iter_batched(empty_cache, pull, BatchSize::PerIteration);
+    });
+  }
+  group.finish();
+}
+
 fn clean_cache(c: &mut Criterion) {
   const ENTRIES: usize = 20;
   let meta = PluginMeta {
@@ -111,5 +152,5 @@ fn clean_cache(c: &mut Criterion) {
   });
 }
 
-criterion_group!(benches, pull_oci_plugin, clean_cache);
+criterion_group!(benches, pull_oci_plugin, clean_cache, refuse_oci_plugin);
 criterion_main!(benches);

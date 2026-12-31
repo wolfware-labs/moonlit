@@ -149,7 +149,7 @@ mod tests {
   use std::sync::Mutex;
   use std::sync::atomic::{AtomicU64, Ordering};
   use std::time::Duration;
-  use wiremock::matchers::{header, method, path};
+  use wiremock::matchers::{any, header, method, path};
   use wiremock::{Mock, MockServer, ResponseTemplate};
 
   const WASM: &[u8] = b"\0asm-oci-plugin";
@@ -175,6 +175,7 @@ mod tests {
     config: Vec<u8>,
     layers: bool,
     corrupt_layer: bool,
+    layer_status: u16,
   }
 
   impl Default for Artifact {
@@ -185,6 +186,7 @@ mod tests {
         config: br#"{"moonlit":{"middlewares":["build","test"]}}"#.to_vec(),
         layers: true,
         corrupt_layer: false,
+        layer_status: 200,
       }
     }
   }
@@ -244,7 +246,7 @@ mod tests {
       ),
       (
         format!("/v2/w/plugin/blobs/{layer_digest}"),
-        ResponseTemplate::new(200).set_body_bytes(layer_body),
+        ResponseTemplate::new(artifact.layer_status).set_body_bytes(layer_body),
       ),
     ] {
       let mut request = Mock::given(method("GET")).and(path(route));
@@ -514,6 +516,58 @@ mod tests {
       matches!(&err, ResolveError::MediaTypeMismatch(msg) if msg.starts_with("layer media type is")),
       "{err:?}"
     );
+  }
+
+  #[tokio::test]
+  async fn a_layer_the_registry_does_not_have_is_not_found() {
+    let err = resolve_artifact(Artifact {
+      layer_status: 404,
+      ..Artifact::default()
+    })
+    .await;
+    assert!(matches!(err, ResolveError::NotFound(_)), "{err:?}");
+  }
+
+  #[tokio::test]
+  async fn a_layer_the_registry_refuses_is_an_auth_error() {
+    let err = resolve_artifact(Artifact {
+      layer_status: 403,
+      ..Artifact::default()
+    })
+    .await;
+    assert!(matches!(err, ResolveError::Auth(_)), "{err:?}");
+  }
+
+  #[tokio::test]
+  async fn a_registry_that_signs_in_on_another_server_is_an_auth_error() {
+    let token_server = MockServer::builder().disable_request_recording().start().await;
+    Mock::given(any())
+      .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({ "token": "registry-jwt" })))
+      .expect(0)
+      .mount(&token_server)
+      .await;
+    let server = MockServer::start().await;
+    Mock::given(any()).respond_with(challenge(&token_server)).mount(&server).await;
+    let host = server.address().to_string();
+    let home = tempfile::tempdir().unwrap();
+    store_token(&server, home.path());
+    let dir = tempfile::tempdir().unwrap();
+    let cache = cache_at(&dir, &Arc::new(AtomicU64::new(1_000)));
+
+    let err = resolve_with(
+      &OciClient::with_plain_http_for(&host),
+      home.path(),
+      &format!("{host}/w/plugin:1.0.0"),
+      &opts(false),
+      &cache,
+      None,
+    )
+    .await
+    .unwrap_err();
+
+    token_server.verify().await;
+    let expected = "the registry asks to sign in on another server and Moonlit does not send credentials there";
+    assert!(matches!(&err, ResolveError::Auth(message) if message == expected), "{err:?}");
   }
 
   #[tokio::test]

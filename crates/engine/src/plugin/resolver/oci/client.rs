@@ -1,10 +1,10 @@
-use crate::plugin::resolver::oci::auth::is_auth_failure;
+use crate::plugin::resolver::oci::auth::{is_auth_failure, registry_error_message};
 use crate::plugin::resolver::{CONNECT_TIMEOUT, READ_TIMEOUT, ResolveError};
 use oci_client::client::{ClientConfig, ClientProtocol};
 use oci_client::errors::{OciDistributionError, OciErrorCode};
 use oci_client::manifest::{OciDescriptor, OciImageManifest};
 use oci_client::secrets::RegistryAuth;
-use oci_client::{Client, Reference};
+use oci_client::{Client, Reference, RegistryOperation};
 use std::time::Duration;
 
 pub struct OciClient(Client);
@@ -60,6 +60,11 @@ impl OciClient {
   ) -> Result<(OciImageManifest, String), ResolveError> {
     self
       .0
+      .auth(reference, auth, RegistryOperation::Pull)
+      .await
+      .map_err(|e| OciClient::map_oci_error(&e))?;
+    self
+      .0
       .pull_image_manifest(reference, auth)
       .await
       .map_err(|e| OciClient::map_oci_error(&e))
@@ -77,7 +82,7 @@ impl OciClient {
 
   #[must_use]
   fn map_oci_error(err: &OciDistributionError) -> ResolveError {
-    let msg = err.to_string();
+    let msg = registry_error_message(err);
     if is_auth_failure(err) {
       return ResolveError::Auth(msg);
     }
@@ -85,12 +90,13 @@ impl OciClient {
       OciDistributionError::ServerError { code: 404, .. } | OciDistributionError::ImageManifestNotFoundError(_) => {
         ResolveError::NotFound(msg)
       }
-      OciDistributionError::RegistryError { envelope, .. }
-        if envelope.errors.iter().any(|e| {
-          matches!(
-            e.code,
-            OciErrorCode::ManifestUnknown | OciErrorCode::BlobUnknown | OciErrorCode::NameUnknown | OciErrorCode::NotFound
-          )
+      OciDistributionError::RegistryError { code, envelope, .. }
+        if envelope.errors.iter().any(|e| match e.code {
+          OciErrorCode::ManifestUnknown | OciErrorCode::BlobUnknown | OciErrorCode::NameUnknown | OciErrorCode::NotFound => {
+            true
+          }
+          OciErrorCode::Other(_) => *code == 404,
+          _ => false,
         }) =>
       {
         ResolveError::NotFound(msg)

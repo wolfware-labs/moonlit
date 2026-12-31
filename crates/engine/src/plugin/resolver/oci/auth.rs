@@ -70,15 +70,27 @@ fn moonlit_auth(host: &str, home: &Path) -> Option<RegistryAuth> {
 }
 
 #[must_use]
+pub(crate) fn registry_error_message(err: &OciDistributionError) -> String {
+  match err {
+    OciDistributionError::UntrustedTokenRealm { .. } => {
+      "the registry asks to sign in on another server and Moonlit does not send credentials there".to_string()
+    }
+    _ => err.to_string(),
+  }
+}
+
+#[must_use]
 pub(crate) fn is_auth_failure(err: &OciDistributionError) -> bool {
   match err {
     OciDistributionError::UnauthorizedError { .. }
-    | OciDistributionError::AuthenticationFailure(_)
+    | OciDistributionError::AuthenticationFailure { .. }
+    | OciDistributionError::UntrustedTokenRealm { .. }
     | OciDistributionError::ServerError { code: 401 | 403, .. } => true,
-    OciDistributionError::RegistryError { envelope, .. } => envelope
-      .errors
-      .iter()
-      .any(|e| matches!(e.code, OciErrorCode::Unauthorized | OciErrorCode::Denied)),
+    OciDistributionError::RegistryError { code, envelope, .. } => envelope.errors.iter().any(|e| match e.code {
+      OciErrorCode::Unauthorized | OciErrorCode::Denied => true,
+      OciErrorCode::Other(_) => *code == 403,
+      _ => false,
+    }),
     _ => false,
   }
 }
