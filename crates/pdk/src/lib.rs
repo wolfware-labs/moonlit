@@ -223,6 +223,9 @@ pub fn __schema_json<T: schemars::JsonSchema>() -> String {
   serde_json::to_string(&schemars::schema_for!(T)).unwrap_or_default()
 }
 
+/// Run a step for both `testing::run` and the code `moonlit_plugin!` generates.
+///
+/// Clear warnings first so a reused context carries none into the next call.
 #[doc(hidden)]
 pub fn __dispatch<M: Middleware>(mw: &M, ctx: &Context<'_>, input: M::Input) -> MiddlewareResult<M::Output> {
   drop(ctx.take_warnings());
@@ -231,6 +234,8 @@ pub fn __dispatch<M: Middleware>(mw: &M, ctx: &Context<'_>, input: M::Input) -> 
   MiddlewareResult::from_execution(result, warnings)
 }
 
+/// Build the failed result `moonlit_plugin!` returns when it cannot call a
+/// step because the input does not bind or the step name is unknown.
 #[doc(hidden)]
 #[must_use]
 pub fn __failure(message: String) -> bindings::MiddlewareResult {

@@ -77,8 +77,9 @@ reserved words such as `package`. A name that does not fit that rule is read wit
 
 Alongside `moonlit-pdk`, a plugin crate needs `serde` (with `derive`),
 `serde_json`, and `schemars = "1"`. `moonlit plugin new` scaffolds all of this.
-Use `--pdk-path` with the path to this kit. The default registry dependency
-is still `0.1.0` and cannot compile the generated `execute` signature.
+The generated code needs `moonlit-pdk` 0.3.0 or later. If the generated
+`Cargo.toml` names an older version, raise it to 0.3.0 or pass `--pdk-path`
+to `moonlit plugin new` with the path to a local checkout of the kit.
 
 Build with `cargo build --target wasm32-wasip2 --release` (requires
 `rustup target add wasm32-wasip2`).
