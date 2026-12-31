@@ -33,19 +33,19 @@ impl Middleware for Echo {
     const DESCRIPTION: &'static str = "echoes config and reads plugin:name";
     type Input = EchoInput;
     type Output = EchoOutput;
-    fn execute(&self, ctx: &Context, input: Self::Input) -> MiddlewareResult<Self::Output> {
+    fn execute(&self, ctx: &Context, input: Self::Input) -> Result<Self::Output, MiddlewareError> {
         ctx.log_info(&format!("echo in {}", ctx.working_dir()));
         ctx.progress("working");
         let seen = ctx
             .get_config("plugin:name")
             .unwrap_or(serde_json::Value::Null);
-        MiddlewareResult::ok(EchoOutput {
+        ctx.add_warning("sample warning");
+        Ok(EchoOutput {
             times: input.times,
             label: input.label,
             step: ctx.step_name().to_string(),
             plugin_name: seen,
         })
-        .with_warning("sample warning")
     }
 }
 
@@ -56,8 +56,8 @@ impl Middleware for Fail {
     const DESCRIPTION: &'static str = "always fails";
     type Input = EchoInput;
     type Output = NoOutput;
-    fn execute(&self, _ctx: &Context, _input: Self::Input) -> MiddlewareResult<Self::Output> {
-        MiddlewareResult::failure("intentional failure")
+    fn execute(&self, _ctx: &Context, _input: Self::Input) -> Result<Self::Output, MiddlewareError> {
+        Err("intentional failure".into())
     }
 }
 
@@ -76,14 +76,12 @@ impl Middleware for RunEcho {
     const DESCRIPTION: &'static str = "run `echo hello` and capture output";
     type Input = NoInput;
     type Output = RunEchoOutput;
-    fn execute(&self, ctx: &Context, _input: Self::Input) -> MiddlewareResult<Self::Output> {
-        match ctx.command("echo").arg("hello").run() {
-            Ok(out) => MiddlewareResult::ok(RunEchoOutput {
-                exit_code: out.exit_code,
-                stdout: out.stdout(),
-            }),
-            Err(e) => MiddlewareResult::failure(e),
-        }
+    fn execute(&self, ctx: &Context, _input: Self::Input) -> Result<Self::Output, MiddlewareError> {
+        let out = ctx.command("echo").arg("hello").run()?;
+        Ok(RunEchoOutput {
+            exit_code: out.exit_code,
+            stdout: out.stdout(),
+        })
     }
 }
 
@@ -102,21 +100,17 @@ impl Middleware for SpawnEcho {
     const DESCRIPTION: &'static str = "spawn `echo hello` and stream lines";
     type Input = NoInput;
     type Output = SpawnEchoOutput;
-    fn execute(&self, ctx: &Context, _input: Self::Input) -> MiddlewareResult<Self::Output> {
-        match ctx.command("echo").arg("hello").spawn() {
-            Ok(mut child) => {
-                let mut lines = Vec::new();
-                while let Some(c) = child.next_line() {
-                    lines.push(c.text);
-                }
-                let code = child.wait();
-                MiddlewareResult::ok(SpawnEchoOutput {
-                    exit_code: code,
-                    lines: lines.join(","),
-                })
-            }
-            Err(e) => MiddlewareResult::failure(e),
+    fn execute(&self, ctx: &Context, _input: Self::Input) -> Result<Self::Output, MiddlewareError> {
+        let mut child = ctx.command("echo").arg("hello").spawn()?;
+        let mut lines = Vec::new();
+        while let Some(c) = child.next_line() {
+            lines.push(c.text);
         }
+        let code = child.wait();
+        Ok(SpawnEchoOutput {
+            exit_code: code,
+            lines: lines.join(","),
+        })
     }
 }
 
@@ -145,16 +139,12 @@ impl Middleware for HttpGet {
     const DESCRIPTION: &'static str = "GET a URL and return status + body";
     type Input = HttpGetInput;
     type Output = HttpGetOutput;
-    fn execute(&self, ctx: &Context, input: Self::Input) -> MiddlewareResult<Self::Output> {
+    fn execute(&self, ctx: &Context, input: Self::Input) -> Result<Self::Output, MiddlewareError> {
         let url = format!("{}://{}{}", input.scheme, input.authority, input.path);
-        match ctx.http().get(url).send() {
-            Ok(resp) => {
-                let status = resp.status();
-                let body = resp.text().unwrap_or_default();
-                MiddlewareResult::ok(HttpGetOutput { status, body })
-            }
-            Err(e) => MiddlewareResult::failure(e),
-        }
+        let resp = ctx.http().get(url).send()?;
+        let status = resp.status();
+        let body = resp.text().unwrap_or_default();
+        Ok(HttpGetOutput { status, body })
     }
 }
 
@@ -181,12 +171,12 @@ impl Middleware for HttpPost {
         "Send a body with POST (default), GET or PATCH and return status + body";
     type Input = HttpPostInput;
     type Output = HttpGetOutput;
-    fn execute(&self, ctx: &Context, input: Self::Input) -> MiddlewareResult<Self::Output> {
+    fn execute(&self, ctx: &Context, input: Self::Input) -> Result<Self::Output, MiddlewareError> {
         let mut request = match input.method.as_str() {
             "POST" => ctx.http().post(input.url),
             "GET" => ctx.http().get(input.url),
             "PATCH" => ctx.http().patch(input.url),
-            other => return MiddlewareResult::failure(format!("unsupported method: {other}")),
+            other => return Err(format!("unsupported method: {other}").into()),
         };
         if let Some(size) = input.size {
             request = request.body_bytes((0..=250).cycle().take(size).collect());
@@ -197,13 +187,11 @@ impl Middleware for HttpPost {
         if let Some(ms) = input.timeout_ms {
             request = request.timeout_ms(ms);
         }
-        match request.send() {
-            Ok(resp) => MiddlewareResult::ok(HttpGetOutput {
-                status: resp.status(),
-                body: resp.text().unwrap_or_default(),
-            }),
-            Err(e) => MiddlewareResult::failure(e),
-        }
+        let resp = request.send()?;
+        Ok(HttpGetOutput {
+            status: resp.status(),
+            body: resp.text().unwrap_or_default(),
+        })
     }
 }
 
@@ -227,19 +215,15 @@ impl Middleware for ReadFile {
     const DESCRIPTION: &'static str = "read a text file in the plugin working directory";
     type Input = ReadFileInput;
     type Output = ReadFileOutput;
-    fn execute(&self, ctx: &Context, input: Self::Input) -> MiddlewareResult<Self::Output> {
-        let path = match ctx.file_path(&input.path) {
-            Ok(path) => path,
-            Err(error) => return MiddlewareResult::failure(error.to_string()),
-        };
-        match std::fs::read_to_string(&path) {
-            Ok(text) => MiddlewareResult::ok(ReadFileOutput {
-                path: path.display().to_string(),
-                text,
-                working_dir: ctx.working_dir().to_string(),
-            }),
-            Err(error) => MiddlewareResult::failure(format!("cannot read {}: {error}", path.display())),
-        }
+    fn execute(&self, ctx: &Context, input: Self::Input) -> Result<Self::Output, MiddlewareError> {
+        let path = ctx.file_path(&input.path)?;
+        let text = std::fs::read_to_string(&path)
+            .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+        Ok(ReadFileOutput {
+            path: path.display().to_string(),
+            text,
+            working_dir: ctx.working_dir().to_string(),
+        })
     }
 }
 
@@ -258,9 +242,9 @@ impl Middleware for ReadEnv {
     const DESCRIPTION: &'static str = "read SAMPLE_ENV from the environment";
     type Input = NoInput;
     type Output = ReadEnvOutput;
-    fn execute(&self, ctx: &Context, _input: Self::Input) -> MiddlewareResult<Self::Output> {
+    fn execute(&self, ctx: &Context, _input: Self::Input) -> Result<Self::Output, MiddlewareError> {
         let val = ctx.env().var("SAMPLE_ENV").unwrap_or_default();
-        MiddlewareResult::ok(ReadEnvOutput { sample_env: val })
+        Ok(ReadEnvOutput { sample_env: val })
     }
 }
 

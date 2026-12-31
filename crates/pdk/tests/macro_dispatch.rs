@@ -13,8 +13,8 @@ impl Middleware for Alpha {
   const DESCRIPTION: &'static str = "first";
   type Input = NoInput;
   type Output = NoOutput;
-  fn execute(&self, _ctx: &Context, _input: Self::Input) -> MiddlewareResult<Self::Output> {
-    MiddlewareResult::ok(NoOutput {})
+  fn execute(&self, _ctx: &Context, _input: Self::Input) -> Result<Self::Output, MiddlewareError> {
+    Ok(NoOutput {})
   }
 }
 

@@ -48,12 +48,12 @@ impl Middleware for Beta {
   const DESCRIPTION: &'static str = "second";
   type Input = NoInput;
   type Output = BetaOutput;
-  fn execute(&self, ctx: &Context, _input: Self::Input) -> MiddlewareResult<Self::Output> {
+  fn execute(&self, ctx: &Context, _input: Self::Input) -> Result<Self::Output, MiddlewareError> {
     let mut hits = ctx.state::<Counter>().hits.lock().unwrap();
     *hits += 1;
     let hits = *hits;
     let token = ctx.plugin_config::<PluginCfg>().token.clone();
-    MiddlewareResult::ok(BetaOutput { token, hits })
+    Ok(BetaOutput { token, hits })
   }
 }
 

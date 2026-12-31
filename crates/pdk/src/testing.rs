@@ -210,7 +210,7 @@ use crate::{Context, MiddlewareResult};
 
 /// Run a middleware natively for unit tests.
 pub fn run<M: Middleware>(mw: &M, ctx: &Context, input: M::Input) -> MiddlewareResult<M::Output> {
-  mw.execute(ctx, input)
+  crate::__dispatch(mw, ctx, input)
 }
 
 struct MockChild {

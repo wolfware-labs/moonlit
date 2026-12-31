@@ -270,9 +270,9 @@ fn expand(decl: &PluginDecl) -> proc_macro2::TokenStream {
               #config_attach
               match middleware.as_str() {
                   #(#exec_arms)*
-                  other => ::moonlit_pdk::MiddlewareResult::<()>::failure(
+                  other => ::moonlit_pdk::__failure(
                       ::std::format!("unknown middleware: {}", other)
-                  ).into_wit(),
+                  ),
               }
           }
       }
@@ -357,15 +357,13 @@ fn exec_arms(mws: &[Type]) -> Vec<proc_macro2::TokenStream> {
                   match ::moonlit_pdk::config::from_json_value(&config) {
                       Ok(c) => c,
                       Err(e) => {
-                          return ::moonlit_pdk::MiddlewareResult::<
-                              <#m as ::moonlit_pdk::Middleware>::Output,
-                          >::failure(
+                          return ::moonlit_pdk::__failure(
                               ::std::format!("invalid input for `{}`: {}", middleware, e)
-                          ).into_wit();
+                          );
                       }
                   };
               let mw = <#m as ::core::default::Default>::default();
-              ::moonlit_pdk::Middleware::execute(&mw, &ctx, input).into_wit()
+              ::moonlit_pdk::__dispatch(&mw, &ctx, input).into_wit()
           }
       }
     })

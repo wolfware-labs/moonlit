@@ -1,6 +1,6 @@
 //! The middleware authoring trait.
 
-use crate::{Context, MiddlewareResult};
+use crate::{Context, MiddlewareError};
 
 /// One step a pipeline can `run:`. Implement it on a `Default` unit struct.
 ///
@@ -26,9 +26,9 @@ use crate::{Context, MiddlewareResult};
 ///     type Input = Input;
 ///     type Output = Output;
 ///
-///     fn execute(&self, ctx: &Context, input: Input) -> MiddlewareResult<Output> {
+///     fn execute(&self, ctx: &Context, input: Input) -> Result<Output, MiddlewareError> {
 ///         ctx.log_info(&format!("greeting {}", input.name));
-///         MiddlewareResult::ok(Output { greeting: format!("hello {}", input.name) })
+///         Ok(Output { greeting: format!("hello {}", input.name) })
 ///     }
 /// }
 ///
@@ -48,7 +48,9 @@ pub trait Middleware: Default {
   /// Published for later steps as `$(output:<step>:<field>)`. Use
   /// [`NoOutput`](crate::NoOutput) when the step publishes nothing.
   type Output: serde::Serialize + schemars::JsonSchema;
-  fn execute(&self, ctx: &Context, input: Self::Input) -> MiddlewareResult<Self::Output>;
+  /// Return the output or a failure message. Attach warnings with
+  /// [`Context::add_warning`] before returning either outcome.
+  fn execute(&self, ctx: &Context, input: Self::Input) -> Result<Self::Output, MiddlewareError>;
 }
 
 #[cfg(test)]
@@ -75,9 +77,9 @@ mod tests {
     const DESCRIPTION: &'static str = "greets";
     type Input = GreetInput;
     type Output = GreetOutput;
-    fn execute(&self, ctx: &Context, input: Self::Input) -> MiddlewareResult<Self::Output> {
+    fn execute(&self, ctx: &Context, input: Self::Input) -> Result<Self::Output, MiddlewareError> {
       ctx.log_info(&format!("hi {}", input.name));
-      MiddlewareResult::ok(GreetOutput { count: input.times })
+      Ok(GreetOutput { count: input.times })
     }
   }
 
@@ -102,5 +104,60 @@ mod tests {
     assert!(w.successful);
     assert_eq!(host.logs()[0].1, "hi ada");
     assert_eq!(w.output.iter().find(|(k, _)| k == "count").unwrap().1, "3");
+  }
+
+  #[test]
+  fn result_propagates_errors() {
+    #[derive(Default)]
+    struct Probe;
+
+    impl Middleware for Probe {
+      const NAME: &'static str = "probe";
+      type Input = String;
+      type Output = NoOutput;
+
+      fn execute(&self, ctx: &Context, path: Self::Input) -> Result<Self::Output, MiddlewareError> {
+        ctx.log_warn("host only");
+        ctx.add_warning("result only");
+        match ctx.step_name() {
+          "literal" => return Err("literal error".into()),
+          "owned" => return Err(format!("cannot open {path}").into()),
+          "config" => {
+            from_json_value::<NoInput>("[]")?;
+          }
+          _ => {
+            ctx.file_path(&path)?;
+            let output = ctx.command("tool").run()?;
+            if !output.success() {
+              return Err(format!("tool exited {}", output.exit_code).into());
+            }
+          }
+        }
+        Ok(NoOutput {})
+      }
+    }
+
+    let host = MockHost::new()
+      .with_process_error("cannot start tool")
+      .with_process_result(7, vec![])
+      .with_process_result(0, vec![]);
+    for (step, path, error, commands) in [
+      ("literal", "file", Some("literal error"), 0),
+      ("owned", "file", Some("cannot open file"), 0),
+      ("config", "file", Some("config error: expected object, got []"), 0),
+      ("process", "../file", Some("file path must not contain a parent segment"), 0),
+      ("process", "file", Some("cannot start tool"), 1),
+      ("process", "file", Some("tool exited 7"), 2),
+      ("process", "file", None, 3),
+    ] {
+      let ctx = Context::new(&host, "/work".into(), step.into());
+      let result = run(&Probe, &ctx, path.into());
+      assert_eq!(result.is_success(), error.is_none());
+      assert_eq!(result.error_message(), error);
+      assert_eq!(result.warnings(), ["result only"]);
+      assert!(ctx.take_warnings().is_empty());
+      assert_eq!(host.recorded_commands().len(), commands);
+    }
+    assert_eq!(host.logs(), vec![(LogLevel::Warn, "host only".to_string()); 7]);
   }
 }

@@ -39,14 +39,14 @@ impl Middleware for Greet {
   type Input = GreetInput;
   type Output = GreetOutput;
 
-  fn execute(&self, ctx: &Context, input: Self::Input) -> MiddlewareResult<Self::Output> {
+  fn execute(&self, ctx: &Context, input: Self::Input) -> Result<Self::Output, MiddlewareError> {
     let who = if input.name.is_empty() {
       "world".to_string()
     } else {
       input.name
     };
     ctx.log_info(&format!("greeting {who}"));
-    MiddlewareResult::ok(GreetOutput {
+    Ok(GreetOutput {
       greeting: format!("hello, {who}"),
     })
   }
