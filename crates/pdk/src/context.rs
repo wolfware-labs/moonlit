@@ -6,7 +6,7 @@
 
 use std::any::Any;
 use std::fmt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// Why [`Context::file_path`] rejected a file name.
 #[derive(Debug, PartialEq, Eq)]
@@ -120,6 +120,8 @@ impl<'a> Context<'a> {
     self.host.report_progress(msg);
   }
 
+  /// Returns the path of the working directory on the host.
+  /// Pass it to a child process. To open a file, use [`Self::file_path`].
   #[must_use]
   pub fn working_dir(&self) -> &str {
     &self.working_dir
@@ -147,11 +149,11 @@ impl<'a> Context<'a> {
     if relative.split(['/', '\\']).any(|part| part == "..") {
       return Err(FilePathError::Parent);
     }
-    Ok(if cfg!(target_arch = "wasm32") {
-      PathBuf::from(relative)
-    } else {
-      Path::new(self.working_dir()).join(relative)
-    })
+    #[cfg(target_arch = "wasm32")]
+    let path = PathBuf::from(relative);
+    #[cfg(not(target_arch = "wasm32"))]
+    let path = std::path::Path::new(self.working_dir()).join(relative);
+    Ok(path)
   }
 
   #[must_use]
