@@ -141,13 +141,15 @@ fn parse_middlewares(config_json: &[u8]) -> Option<Vec<String>> {
 mod tests {
   use super::*;
   use crate::cache::Clock;
-  use crate::plugin::resolver::tests::{HANG_GUARD, stalling_server};
+  use crate::plugin::resolver::tests::{
+    HANG_GUARD, SIGNED_IN, challenge, sign_in, stalling_server, store_token, token_exchange,
+  };
   use sha2::{Digest, Sha256};
   use std::sync::Arc;
   use std::sync::Mutex;
   use std::sync::atomic::{AtomicU64, Ordering};
   use std::time::Duration;
-  use wiremock::matchers::{method, path};
+  use wiremock::matchers::{header, method, path};
   use wiremock::{Mock, MockServer, ResponseTemplate};
 
   const WASM: &[u8] = b"\0asm-oci-plugin";
@@ -194,6 +196,20 @@ mod tests {
   async fn registry(artifact: Artifact) -> Registry {
     let server = MockServer::start().await;
     let host = server.address().to_string();
+    Mock::given(method("GET"))
+      .and(path("/v2/"))
+      .respond_with(ResponseTemplate::new(200))
+      .mount(&server)
+      .await;
+    let manifest_digest = mount_artifact(&server, artifact, None).await;
+    Registry {
+      _server: server,
+      host,
+      manifest_digest,
+    }
+  }
+
+  async fn mount_artifact(server: &MockServer, artifact: Artifact, authorization: Option<(&str, &str)>) -> String {
     let config_digest = digest(&artifact.config);
     let layer_digest = digest(WASM);
     let layers = if artifact.layers {
@@ -214,42 +230,30 @@ mod tests {
       .insert_header("Docker-Content-Digest", manifest_digest.as_str())
       .set_body_bytes(manifest);
 
-    Mock::given(method("GET"))
-      .and(path("/v2/"))
-      .respond_with(ResponseTemplate::new(200))
-      .mount(&server)
-      .await;
-    Mock::given(method("GET"))
-      .and(path("/v2/w/plugin/manifests/1.0.0"))
-      .respond_with(manifest_response.clone())
-      .mount(&server)
-      .await;
-    Mock::given(method("GET"))
-      .and(path(format!("/v2/w/plugin/manifests/{manifest_digest}")))
-      .respond_with(manifest_response)
-      .mount(&server)
-      .await;
-    Mock::given(method("GET"))
-      .and(path(format!("/v2/w/plugin/blobs/{config_digest}")))
-      .respond_with(ResponseTemplate::new(200).set_body_bytes(artifact.config.clone()))
-      .mount(&server)
-      .await;
     let layer_body = if artifact.corrupt_layer {
       b"\0asm-tampered".to_vec()
     } else {
       WASM.to_vec()
     };
-    Mock::given(method("GET"))
-      .and(path(format!("/v2/w/plugin/blobs/{layer_digest}")))
-      .respond_with(ResponseTemplate::new(200).set_body_bytes(layer_body))
-      .mount(&server)
-      .await;
-
-    Registry {
-      _server: server,
-      host,
-      manifest_digest,
+    for (route, response) in [
+      ("/v2/w/plugin/manifests/1.0.0".to_string(), manifest_response.clone()),
+      (format!("/v2/w/plugin/manifests/{manifest_digest}"), manifest_response),
+      (
+        format!("/v2/w/plugin/blobs/{config_digest}"),
+        ResponseTemplate::new(200).set_body_bytes(artifact.config),
+      ),
+      (
+        format!("/v2/w/plugin/blobs/{layer_digest}"),
+        ResponseTemplate::new(200).set_body_bytes(layer_body),
+      ),
+    ] {
+      let mut request = Mock::given(method("GET")).and(path(route));
+      if let Some((key, value)) = authorization {
+        request = request.and(header(key, value));
+      }
+      request.respond_with(response).mount(server).await;
     }
+    manifest_digest
   }
 
   async fn failing_registry(status: u16, body: &str) -> (MockServer, String) {
@@ -289,6 +293,63 @@ mod tests {
     let home = tempfile::tempdir().unwrap();
     let client = OciClient::with_plain_http_for(host);
     resolve_with(&client, home.path(), raw_ref, &opts(offline), cache, progress).await
+  }
+
+  async fn assert_signed_in_pull(server: &MockServer, home: &Path, unsigned: ResponseTemplate) {
+    mount_artifact(server, Artifact::default(), Some(SIGNED_IN)).await;
+    Mock::given(method("GET")).respond_with(unsigned).mount(server).await;
+
+    let host = server.address().to_string();
+    let dir = tempfile::tempdir().unwrap();
+    let cache = cache_at(&dir, &Arc::new(AtomicU64::new(1_000)));
+    let resolved = resolve_with(
+      &OciClient::with_plain_http_for(&host),
+      home,
+      &format!("{host}/w/plugin:1.0.0"),
+      &opts(false),
+      &cache,
+      None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(std::fs::read(resolved.wasm_path).unwrap(), WASM);
+  }
+
+  #[tokio::test]
+  async fn a_stored_token_is_exchanged_when_the_registry_asks_for_one() {
+    let server = MockServer::start().await;
+    let home = tempfile::tempdir().unwrap();
+    sign_in(&server, home.path()).await;
+    assert_signed_in_pull(&server, home.path(), challenge(&server)).await;
+  }
+
+  #[tokio::test]
+  async fn a_pull_only_token_works_when_the_challenge_also_names_push() {
+    let server = MockServer::start().await;
+    let home = tempfile::tempdir().unwrap();
+    store_token(&server, home.path());
+    let realm = format!(
+      r#"Bearer realm="{}/v2/token",service="registry",scope="repository:w/plugin:pull,push""#,
+      server.uri()
+    );
+    token_exchange(|req: &wiremock::Request| {
+      req
+        .url
+        .query_pairs()
+        .filter(|(key, _)| key == "scope")
+        .map(|(_, scope)| scope)
+        .eq(["repository:w/plugin:pull"])
+    })
+    .expect(1)
+    .mount(&server)
+    .await;
+    Mock::given(method("GET"))
+      .and(path("/v2/token"))
+      .respond_with(ResponseTemplate::new(403))
+      .mount(&server)
+      .await;
+    let unsigned = ResponseTemplate::new(401).insert_header("WWW-Authenticate", realm.as_str());
+    assert_signed_in_pull(&server, home.path(), unsigned).await;
   }
 
   #[tokio::test]
@@ -518,6 +579,17 @@ mod tests {
     let cache = cache_at(&dir, &Arc::new(AtomicU64::new(1_000)));
     let raw_ref = format!("{host}/w/plugin:1.0.0");
     resolve_from(&host, &raw_ref, false, &cache, None).await.unwrap_err()
+  }
+
+  #[tokio::test]
+  async fn an_error_code_outside_the_oci_list_is_read_by_its_status() {
+    let body = r#"{"errors":[{"code":"ARTIFACT_LOCKED","message":"artifact is locked"}]}"#;
+    let refused = failing_resolve(403, body).await;
+    assert!(matches!(refused, ResolveError::Auth(_)), "{refused:?}");
+    let missing = failing_resolve(404, body).await;
+    assert!(matches!(missing, ResolveError::NotFound(_)), "{missing:?}");
+    let other = failing_resolve(409, body).await;
+    assert!(matches!(other, ResolveError::Registry(_)), "{other:?}");
   }
 
   #[tokio::test]

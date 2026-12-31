@@ -26,7 +26,49 @@ pub async fn resolve(
 
 #[cfg(test)]
 pub(crate) mod tests {
+  use std::path::Path;
   use std::time::Duration;
+  use wiremock::matchers::{header, method, path};
+  use wiremock::{Mock, MockServer, ResponseTemplate};
+
+  /// The header of a request to the server of [`sign_in`] once it is signed in.
+  pub(crate) const SIGNED_IN: (&str, &str) = ("Authorization", "Bearer registry-jwt");
+
+  /// The answer of a registry to a request without a token, naming the server that hands tokens out.
+  pub(crate) fn challenge(token_server: &MockServer) -> ResponseTemplate {
+    let realm = format!("Bearer realm=\"{}/v2/token\",service=\"registry\"", token_server.uri());
+    ResponseTemplate::new(401).insert_header("WWW-Authenticate", realm.as_str())
+  }
+
+  /// Stores a token for the registry `server` in `home`.
+  pub(crate) fn store_token(server: &MockServer, home: &Path) {
+    let credentials = home.join(".config/moonlit/credentials.toml");
+    std::fs::create_dir_all(credentials.parent().unwrap()).unwrap();
+    std::fs::write(
+      &credentials,
+      format!("[registries.\"{}\"]\ntoken = \"mlp_secret\"\n", server.address()),
+    )
+    .unwrap();
+  }
+
+  /// Makes `server` exchange a token stored for it in `home` for the one in [`SIGNED_IN`].
+  pub(crate) async fn sign_in(server: &MockServer, home: &Path) {
+    store_token(server, home);
+    Mock::given(method("GET"))
+      .and(path("/v2/"))
+      .respond_with(challenge(server))
+      .mount(server)
+      .await;
+    token_exchange(wiremock::matchers::any()).mount(server).await;
+  }
+
+  pub(crate) fn token_exchange(scope: impl wiremock::Match + 'static) -> Mock {
+    Mock::given(method("GET"))
+      .and(path("/v2/token"))
+      .and(header("Authorization", "Basic dG9rZW46bWxwX3NlY3JldA=="))
+      .and(scope)
+      .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({ "token": "registry-jwt" })))
+  }
 
   /// Limit on the paused clock for a lookup given short timeouts: below the production ones, so ignoring the short ones fails.
   pub(crate) const HANG_GUARD: Duration = Duration::from_secs(5);
