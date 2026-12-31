@@ -185,7 +185,7 @@ pub use result::MiddlewareResult;
 pub mod config;
 
 mod context;
-pub use context::{Context, Host, LogLevel};
+pub use context::{Context, FilePathError, Host, LogLevel};
 
 #[cfg(any(target_arch = "wasm32", test))]
 mod upload;
