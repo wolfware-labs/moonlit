@@ -194,6 +194,24 @@ mod tests {
   use super::*;
 
   #[test]
+  fn middleware_error_shows_its_message() {
+    let config_error = crate::config::from_json_value::<crate::NoInput>("[]")
+      .err()
+      .expect("expected a config error");
+    for (error, expected) in [
+      (MiddlewareError::from("literal error"), "literal error"),
+      (MiddlewareError::from(String::from("owned error")), "owned error"),
+      (
+        MiddlewareError::from(FilePathError::Parent),
+        "file path must not contain a parent segment",
+      ),
+      (MiddlewareError::from(config_error), "config error: expected object, got []"),
+    ] {
+      assert_eq!(error.to_string(), expected);
+    }
+  }
+
+  #[test]
   fn ok_is_successful_no_warnings() {
     let w = MiddlewareResult::ok(()).into_wit();
     assert!(w.successful);
