@@ -3,7 +3,6 @@ use std::path::Path;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use oci_client::errors::{OciDistributionError, OciErrorCode};
 use oci_client::secrets::RegistryAuth;
 use serde::Deserialize;
 
@@ -67,20 +66,6 @@ fn moonlit_auth(host: &str, home: &Path) -> Option<RegistryAuth> {
     return Some(RegistryAuth::Basic(u.clone(), p.clone()));
   }
   None
-}
-
-#[must_use]
-pub(crate) fn is_auth_failure(err: &OciDistributionError) -> bool {
-  match err {
-    OciDistributionError::UnauthorizedError { .. }
-    | OciDistributionError::AuthenticationFailure(_)
-    | OciDistributionError::ServerError { code: 401 | 403, .. } => true,
-    OciDistributionError::RegistryError { envelope, .. } => envelope
-      .errors
-      .iter()
-      .any(|e| matches!(e.code, OciErrorCode::Unauthorized | OciErrorCode::Denied)),
-    _ => false,
-  }
 }
 
 #[cfg(test)]

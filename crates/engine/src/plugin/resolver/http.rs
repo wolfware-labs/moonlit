@@ -133,7 +133,24 @@ async fn resolve_http_with(
 mod tests {
   use super::*;
   use crate::cache::SystemClock;
-  use crate::plugin::resolver::tests::{HANG_GUARD, stalling_server};
+  use crate::plugin::resolver::tests::{CUT_REPLY, HANG_GUARD, closing_server, stalling_server};
+
+  #[tokio::test]
+  async fn a_download_that_is_cut_off_is_a_network_error() {
+    let addr = closing_server(CUT_REPLY).await;
+    let url = format!("http://{addr}/plugin.wasm");
+    let dir = tempfile::tempdir().unwrap();
+    let cache = Cache::with_root_and_clock(dir.path().to_path_buf(), Box::new(SystemClock));
+    let client = download_client(CONNECT_TIMEOUT, READ_TIMEOUT);
+
+    let err = resolve_http_with(&client, &url, &ResolveOptions::default(), &cache, None)
+      .await
+      .unwrap_err();
+    assert!(
+      matches!(&err, ResolveError::Network(message) if message.starts_with("reading body of ")),
+      "{err:?}"
+    );
+  }
 
   #[tokio::test(start_paused = true)]
   async fn a_server_that_accepts_and_never_answers_is_a_network_error() {
