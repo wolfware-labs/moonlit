@@ -11,8 +11,8 @@ impl Middleware for Noop {
   const DESCRIPTION: &'static str = "does nothing";
   type Input = NoInput;
   type Output = NoOutput;
-  fn execute(&self, _ctx: &Context, _input: Self::Input) -> MiddlewareResult<Self::Output> {
-    MiddlewareResult::ok(NoOutput {})
+  fn execute(&self, _ctx: &Context, _input: Self::Input) -> Result<Self::Output, MiddlewareError> {
+    Ok(NoOutput {})
   }
 }
 

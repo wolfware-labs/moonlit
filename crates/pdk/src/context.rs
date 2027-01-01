@@ -5,6 +5,7 @@
 //! in a native test.
 
 use std::any::Any;
+use std::cell::RefCell;
 use std::fmt;
 use std::path::PathBuf;
 
@@ -78,6 +79,7 @@ pub struct Context<'a> {
   host: &'a dyn Host,
   working_dir: String,
   step_name: String,
+  warnings: RefCell<Vec<String>>,
   state: Option<&'a dyn Any>,
   plugin_config: Option<&'a dyn Any>,
 }
@@ -89,6 +91,7 @@ impl<'a> Context<'a> {
       host,
       working_dir,
       step_name,
+      warnings: RefCell::default(),
       state: None,
       plugin_config: None,
     }
@@ -110,6 +113,7 @@ impl<'a> Context<'a> {
   pub fn log_info(&self, msg: &str) {
     self.host.log(LogLevel::Info, msg);
   }
+  /// Log a warning immediately without attaching it to the step result.
   pub fn log_warn(&self, msg: &str) {
     self.host.log(LogLevel::Warn, msg);
   }
@@ -118,6 +122,17 @@ impl<'a> Context<'a> {
   }
   pub fn progress(&self, msg: &str) {
     self.host.report_progress(msg);
+  }
+
+  /// Append a warning to this step's result without logging it.
+  /// Warnings keep their order even if the step later returns an error.
+  pub fn add_warning(&self, message: impl Into<String>) {
+    let message = message.into();
+    self.warnings.borrow_mut().push(message);
+  }
+
+  pub(crate) fn take_warnings(&self) -> Vec<String> {
+    self.warnings.take()
   }
 
   /// Returns the path of the working directory on the host.

@@ -209,8 +209,11 @@ use crate::middleware::Middleware;
 use crate::{Context, MiddlewareResult};
 
 /// Run a middleware natively for unit tests.
+///
+/// Each call starts with no warnings. It discards any warnings you added
+/// to the context earlier and returns only the warnings the step adds.
 pub fn run<M: Middleware>(mw: &M, ctx: &Context, input: M::Input) -> MiddlewareResult<M::Output> {
-  mw.execute(ctx, input)
+  crate::__dispatch(mw, ctx, input)
 }
 
 struct MockChild {

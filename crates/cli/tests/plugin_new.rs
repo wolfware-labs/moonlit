@@ -33,6 +33,45 @@ fn new_scaffolds_a_buildable_plugin() {
 }
 
 #[test]
+fn new_uses_the_selected_execute_signature() {
+  let generate = |extra: &[&str]| {
+    let dir = tempfile::tempdir().unwrap();
+    isolated::moonlit()
+      .current_dir(dir.path())
+      .args(["plugin", "new", "greet-plugin", "--namespace", "acme"])
+      .args(extra)
+      .assert()
+      .success();
+
+    let root = dir.path().join("greet-plugin");
+    let source = std::fs::read_to_string(root.join("src/lib.rs")).unwrap();
+    let manifest: toml::Table = std::fs::read_to_string(root.join("Cargo.toml")).unwrap().parse().unwrap();
+    (source, manifest)
+  };
+  let (local, local_manifest) = generate(&["--pdk-path", &pdk_path()]);
+  let (registry, registry_manifest) = generate(&[]);
+  assert_eq!(
+    local_manifest["dependencies"]["moonlit-pdk"]["path"].as_str(),
+    Some(pdk_path().as_str())
+  );
+  assert_eq!(registry_manifest["dependencies"]["moonlit-pdk"].as_str(), Some("0.1.0"));
+  assert_eq!(local, registry);
+  assert!(local.contains("name: \"greet-plugin\""));
+  for token in [
+    "{name}",
+    "{namespace}",
+    "{description}",
+    "{license}",
+    "{pdk_dep}",
+    "{artifact}",
+  ] {
+    assert!(!local.contains(token), "unresolved token {token}");
+  }
+  assert!(local.contains("Result<Self::Output, MiddlewareError>"));
+  assert!(local.contains("Ok(GreetOutput {"));
+}
+
+#[test]
 fn new_rejects_an_invalid_name() {
   let dir = tempfile::tempdir().unwrap();
   isolated::moonlit()

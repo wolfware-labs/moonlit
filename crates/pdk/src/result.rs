@@ -1,25 +1,87 @@
-//! Ergonomic result builder. Authors return a `MiddlewareResult<Output>`; the
-//! `moonlit_plugin!` glue converts it to the WIT `middleware-result` via
-//! `into_wit`, serializing the typed output into the ABI's `(key, json-text)`
-//! output map. A serialization failure degrades the whole result to a loud
-//! `failure(...)`.
+//! Middleware errors and the result observed by tests and the host.
 
-/// What a [`Middleware`](crate::Middleware) returns.
+use std::fmt;
+
+use crate::{FilePathError, config::ConfigError};
+
+/// The failure message for one middleware call.
+///
+/// Use `?` for kit errors. For I/O errors, include the operation and the
+/// file name in the message before propagating the error.
+#[derive(Debug)]
+pub struct MiddlewareError(String);
+
+impl fmt::Display for MiddlewareError {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    f.write_str(&self.0)
+  }
+}
+
+impl std::error::Error for MiddlewareError {}
+
+impl From<String> for MiddlewareError {
+  fn from(message: String) -> Self {
+    Self(message)
+  }
+}
+
+impl From<&str> for MiddlewareError {
+  fn from(message: &str) -> Self {
+    Self(message.to_owned())
+  }
+}
+
+impl From<FilePathError> for MiddlewareError {
+  fn from(error: FilePathError) -> Self {
+    Self(error.to_string())
+  }
+}
+
+impl From<ConfigError> for MiddlewareError {
+  fn from(error: ConfigError) -> Self {
+    Self(error.to_string())
+  }
+}
+
+/// The outcome of a call to [`testing::run`](crate::testing::run).
+///
+/// Inspect the status, error and warnings here. [`Self::into_wit`] also
+/// serializes the output and reports any serialization error.
 ///
 /// # Examples
 ///
 /// ```
-/// use moonlit_pdk::{MiddlewareResult, NoOutput};
+/// use moonlit_pdk::prelude::*;
+/// use moonlit_pdk::testing::{MockHost, run};
 ///
-/// let ok = MiddlewareResult::ok(NoOutput {}).with_warning("`force` is deprecated");
+/// #[derive(Default)]
+/// struct Tag;
+///
+/// impl Middleware for Tag {
+///     const NAME: &'static str = "tag";
+///     type Input = bool;
+///     type Output = NoOutput;
+///
+///     fn execute(&self, ctx: &Context, force: bool) -> Result<NoOutput, MiddlewareError> {
+///         if !force {
+///             return Err("tag already exists".into());
+///         }
+///         ctx.add_warning("`force` is deprecated");
+///         Ok(NoOutput {})
+///     }
+/// }
+///
+/// let host = MockHost::new();
+/// let ctx = Context::new(&host, "/work".into(), "tag".into());
+/// let ok = run(&Tag, &ctx, true);
 /// assert!(ok.is_success());
 /// assert_eq!(ok.warnings(), ["`force` is deprecated"]);
 ///
-/// let failed: MiddlewareResult<NoOutput> = MiddlewareResult::failure("tag already exists");
+/// let failed = run(&Tag, &ctx, false);
 /// assert!(!failed.is_success());
 /// assert_eq!(failed.error_message(), Some("tag already exists"));
 /// ```
-#[must_use = "a middleware result must be returned from `execute`"]
+#[must_use = "inspect the middleware result for errors and warnings"]
 pub struct MiddlewareResult<T> {
   successful: bool,
   error_message: Option<String>,
@@ -28,9 +90,16 @@ pub struct MiddlewareResult<T> {
 }
 
 impl<T: serde::Serialize> MiddlewareResult<T> {
-  /// A successful outcome carrying the middleware's typed output. Use
-  /// `NoOutput` for middlewares that publish nothing.
-  pub fn ok(output: T) -> Self {
+  pub(crate) fn from_execution(execution: Result<T, MiddlewareError>, warnings: Vec<String>) -> Self {
+    let mut result = match execution {
+      Ok(output) => Self::ok(output),
+      Err(error) => Self::failure(error.0),
+    };
+    result.warnings = warnings;
+    result
+  }
+
+  fn ok(output: T) -> Self {
     Self {
       successful: true,
       error_message: None,
@@ -41,8 +110,7 @@ impl<T: serde::Serialize> MiddlewareResult<T> {
 }
 
 impl<T> MiddlewareResult<T> {
-  /// A failed outcome; carries no output.
-  pub fn failure(msg: impl Into<String>) -> Self {
+  pub(crate) fn failure(msg: impl Into<String>) -> Self {
     Self {
       successful: false,
       error_message: Some(msg.into()),
@@ -51,12 +119,13 @@ impl<T> MiddlewareResult<T> {
     }
   }
 
-  pub fn with_warning(mut self, msg: impl Into<String>) -> Self {
+  #[cfg(test)]
+  fn with_warning(mut self, msg: impl Into<String>) -> Self {
     self.warnings.push(msg.into());
     self
   }
 
-  /// Whether the middleware succeeded. Useful in `sdk::testing` unit tests.
+  /// Whether the middleware returned `Ok` before serialization.
   #[must_use]
   pub fn is_success(&self) -> bool {
     self.successful
@@ -123,6 +192,32 @@ impl<T: serde::Serialize> MiddlewareResult<T> {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn middleware_error_shows_its_message() {
+    let config_error = crate::config::from_json_value::<crate::NoInput>("[]")
+      .err()
+      .expect("expected a config error");
+    for (error, expected) in [
+      (MiddlewareError::from("literal error"), "literal error"),
+      (MiddlewareError::from(String::from("owned error")), "owned error"),
+      (
+        MiddlewareError::from(FilePathError::Parent),
+        "file path must not contain a parent segment",
+      ),
+      (MiddlewareError::from(config_error), "config error: expected object, got []"),
+    ] {
+      assert_eq!(error.to_string(), expected);
+    }
+  }
+
+  #[test]
+  fn middleware_error_keeps_a_borrowed_message() {
+    let message = String::from("borrowed error");
+    let error = MiddlewareError::from(message.as_str());
+    drop(message);
+    assert_eq!(error.to_string(), "borrowed error");
+  }
 
   #[test]
   fn ok_is_successful_no_warnings() {
@@ -215,5 +310,40 @@ mod tests {
     );
     assert_eq!(w.warnings, vec!["kept".to_string()]);
     assert!(w.output.is_empty());
+  }
+
+  #[test]
+  fn result_keeps_warnings() {
+    #[derive(serde::Serialize)]
+    struct Output {
+      count: u32,
+    }
+
+    fn serialize<T: serde::Serialize>(output: T) -> crate::bindings::MiddlewareResult {
+      let warnings = vec!["first".into(), "second".into()];
+      let result = MiddlewareResult::from_execution(Ok(output), warnings).into_wit();
+      assert_eq!(result.warnings, ["first", "second"]);
+      result
+    }
+
+    let object = serialize(Output { count: 7 });
+    assert!(object.successful);
+    assert!(object.error_message.is_none());
+    assert_eq!(object.output, [("count".to_string(), "7".to_string())]);
+
+    for empty in [serialize(crate::NoOutput {}), serialize(())] {
+      assert!(empty.successful);
+      assert!(empty.error_message.is_none());
+      assert!(empty.output.is_empty());
+    }
+    let bad = std::collections::HashMap::from([((1, 2), 3)]);
+    for (failed, message) in [
+      (serialize(42), "middleware output must serialize to a JSON object, got 42"),
+      (serialize(bad), "output serialization failed: key must be a string"),
+    ] {
+      assert!(!failed.successful);
+      assert_eq!(failed.error_message.as_deref(), Some(message));
+      assert!(failed.output.is_empty());
+    }
   }
 }

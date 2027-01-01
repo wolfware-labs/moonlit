@@ -40,14 +40,14 @@ impl Middleware for Greet {
     type Input = GreetInput;
     type Output = GreetOutput;
 
-    fn execute(&self, ctx: &Context, input: Self::Input) -> MiddlewareResult<Self::Output> {
+    fn execute(&self, ctx: &Context, input: Self::Input) -> Result<Self::Output, MiddlewareError> {
         let who = if input.name.is_empty() {
             "world".to_string()
         } else {
             input.name
         };
         ctx.log_info(&format!("greeting {who}"));
-        MiddlewareResult::ok(GreetOutput {
+        Ok(GreetOutput {
             greeting: format!("hello, {who}"),
         })
     }
@@ -55,6 +55,12 @@ impl Middleware for Greet {
 
 moonlit_plugin! { name: "greet-plugin", middlewares: [Greet] }
 ```
+
+If you used the result builder, return `Ok(output)` or `Err(message.into())` from
+`execute`. Use `?` to propagate kit errors. Call `ctx.add_warning(message)` in
+place of `with_warning`. The step keeps warnings in order even if it fails.
+`ctx.log_warn(message)` only logs to the host. In tests, `testing::run` still
+returns a `moonlit_pdk::MiddlewareResult` for inspecting the outcome.
 
 Each middleware declares two types. `Input` is deserialized from the step's config
 block (a `#[serde(default)]` struct is the idiomatic "all fields optional" choice);
@@ -71,7 +77,9 @@ reserved words such as `package`. A name that does not fit that rule is read wit
 
 Alongside `moonlit-pdk`, a plugin crate needs `serde` (with `derive`),
 `serde_json`, and `schemars = "1"`. `moonlit plugin new` scaffolds all of this.
-The example above is what it generates.
+The generated code needs `moonlit-pdk` 0.3.0 or later. If the generated
+`Cargo.toml` names an older version, raise it to 0.3.0 or pass `--pdk-path`
+to `moonlit plugin new` with the path to a local checkout of the kit.
 
 Build with `cargo build --target wasm32-wasip2 --release` (requires
 `rustup target add wasm32-wasip2`).

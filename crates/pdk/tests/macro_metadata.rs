@@ -30,8 +30,8 @@ impl Middleware for Tag {
   const DESCRIPTION: &'static str = "creates a tag";
   type Input = TagInput;
   type Output = TagOutput;
-  fn execute(&self, _ctx: &Context, input: Self::Input) -> MiddlewareResult<Self::Output> {
-    MiddlewareResult::ok(TagOutput {
+  fn execute(&self, _ctx: &Context, input: Self::Input) -> Result<Self::Output, MiddlewareError> {
+    Ok(TagOutput {
       tag: format!("{}1.0.0", input.prefix),
     })
   }

@@ -6,6 +6,9 @@ The kit tests in `crates/engine/tests/pdk_sample.rs` and
 outside the workspace.
 CI's `check` job builds it from source before running the tests.
 
+The `fail` step always fails. When `label` is nonempty, the step first parses
+it as a config object and reports the config error if the input does not bind.
+
 The `read-file` step takes a relative `path` and reads a small text file
 through `Context::file_path`. It returns the guest `path`, the file's `text`
 and the host's `working_dir` string. The tests grant read-only access to

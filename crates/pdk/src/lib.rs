@@ -41,8 +41,8 @@ pub use bindings::export;
 /// #   const DESCRIPTION: &'static str = "does nothing";
 /// #   type Input = NoInput;
 /// #   type Output = NoOutput;
-/// #   fn execute(&self, _ctx: &Context, _input: Self::Input) -> MiddlewareResult<Self::Output> {
-/// #     MiddlewareResult::ok(NoOutput {})
+/// #   fn execute(&self, _ctx: &Context, _input: Self::Input) -> Result<Self::Output, MiddlewareError> {
+/// #     Ok(NoOutput {})
 /// #   }
 /// # }
 /// moonlit_plugin! {
@@ -69,8 +69,8 @@ pub use bindings::export;
 /// #   const DESCRIPTION: &'static str = "does nothing";
 /// #   type Input = NoInput;
 /// #   type Output = NoOutput;
-/// #   fn execute(&self, _ctx: &Context, _input: Self::Input) -> MiddlewareResult<Self::Output> {
-/// #     MiddlewareResult::ok(NoOutput {})
+/// #   fn execute(&self, _ctx: &Context, _input: Self::Input) -> Result<Self::Output, MiddlewareError> {
+/// #     Ok(NoOutput {})
 /// #   }
 /// # }
 /// moonlit_plugin! {
@@ -93,8 +93,8 @@ pub use bindings::export;
 /// #   const DESCRIPTION: &'static str = "does nothing";
 /// #   type Input = NoInput;
 /// #   type Output = NoOutput;
-/// #   fn execute(&self, _ctx: &Context, _input: Self::Input) -> MiddlewareResult<Self::Output> {
-/// #     MiddlewareResult::ok(NoOutput {})
+/// #   fn execute(&self, _ctx: &Context, _input: Self::Input) -> Result<Self::Output, MiddlewareError> {
+/// #     Ok(NoOutput {})
 /// #   }
 /// # }
 /// moonlit_plugin! {
@@ -117,8 +117,8 @@ pub use bindings::export;
 /// #   const DESCRIPTION: &'static str = "does nothing";
 /// #   type Input = NoInput;
 /// #   type Output = NoOutput;
-/// #   fn execute(&self, _ctx: &Context, _input: Self::Input) -> MiddlewareResult<Self::Output> {
-/// #     MiddlewareResult::ok(NoOutput {})
+/// #   fn execute(&self, _ctx: &Context, _input: Self::Input) -> Result<Self::Output, MiddlewareError> {
+/// #     Ok(NoOutput {})
 /// #   }
 /// # }
 /// moonlit_plugin! {
@@ -141,8 +141,8 @@ pub use bindings::export;
 /// #   const DESCRIPTION: &'static str = "does nothing";
 /// #   type Input = NoInput;
 /// #   type Output = NoOutput;
-/// #   fn execute(&self, _ctx: &Context, _input: Self::Input) -> MiddlewareResult<Self::Output> {
-/// #     MiddlewareResult::ok(NoOutput {})
+/// #   fn execute(&self, _ctx: &Context, _input: Self::Input) -> Result<Self::Output, MiddlewareError> {
+/// #     Ok(NoOutput {})
 /// #   }
 /// # }
 /// moonlit_plugin! {
@@ -165,8 +165,8 @@ pub use bindings::export;
 /// #   const DESCRIPTION: &'static str = "does nothing";
 /// #   type Input = NoInput;
 /// #   type Output = NoOutput;
-/// #   fn execute(&self, _ctx: &Context, _input: Self::Input) -> MiddlewareResult<Self::Output> {
-/// #     MiddlewareResult::ok(NoOutput {})
+/// #   fn execute(&self, _ctx: &Context, _input: Self::Input) -> Result<Self::Output, MiddlewareError> {
+/// #     Ok(NoOutput {})
 /// #   }
 /// # }
 /// moonlit_plugin! {
@@ -180,7 +180,7 @@ pub use bindings::export;
 pub use moonlit_pdk_macros::moonlit_plugin;
 
 mod result;
-pub use result::MiddlewareResult;
+pub use result::{MiddlewareError, MiddlewareResult};
 
 pub mod config;
 
@@ -223,6 +223,25 @@ pub fn __schema_json<T: schemars::JsonSchema>() -> String {
   serde_json::to_string(&schemars::schema_for!(T)).unwrap_or_default()
 }
 
+/// Run a step for both `testing::run` and the code `moonlit_plugin!` generates.
+///
+/// Clear warnings first so a reused context carries none into the next call.
+#[doc(hidden)]
+pub fn __dispatch<M: Middleware>(mw: &M, ctx: &Context<'_>, input: M::Input) -> MiddlewareResult<M::Output> {
+  drop(ctx.take_warnings());
+  let result = mw.execute(ctx, input);
+  let warnings = ctx.take_warnings();
+  MiddlewareResult::from_execution(result, warnings)
+}
+
+/// Build the failed result `moonlit_plugin!` returns when it cannot call a
+/// step because the input does not bind or the step name is unknown.
+#[doc(hidden)]
+#[must_use]
+pub fn __failure(message: String) -> bindings::MiddlewareResult {
+  MiddlewareResult::<()>::failure(message).into_wit()
+}
+
 /// Marker for a middleware that reads no configuration. Deserializes from `{}`
 /// (or an absent config block) and yields an empty-object input schema
 /// ("no declared inputs"). Input-only: it has no `Serialize` impl.
@@ -243,7 +262,7 @@ pub mod prelude {
   pub use crate::moonlit_plugin;
   pub use crate::process::LineHandler;
   pub use crate::state::Shared;
-  pub use crate::{Context, LogLevel, Middleware, MiddlewareResult, NoInput, NoOutput};
+  pub use crate::{Context, LogLevel, Middleware, MiddlewareError, NoInput, NoOutput};
   pub use serde::{Deserialize, Serialize};
 }
 

@@ -129,18 +129,66 @@ fn execute_middleware(c: &mut Criterion) {
       .block_on(Plugin::instantiate(&engine, component, instance_config(), Arc::new(NullSink)))
       .expect("instantiate");
     rt.block_on(instance.init(&serde_json::json!({}))).expect("init");
+    let mut execute = |ctx| {
+      let result = rt
+        .block_on(instance.execute(middleware, ctx, black_box(&config)))
+        .expect("execute");
+      assert!(result.successful, "{:?}", result.error_message);
+      result
+    };
+    if name == "execute_pdk_sample" {
+      let result = execute(context.clone());
+      assert_eq!(result.warnings, ["sample warning"]);
+      let output: std::collections::HashMap<_, _> = result.output.into_iter().collect();
+      assert_eq!(output["times"], 3);
+      assert_eq!(output["label"], "hi");
+      assert_eq!(output["step"], context.step_name);
+      assert_eq!(output["plugin_name"], "test-plugin");
+    }
     c.bench_function(name, |b| {
-      b.iter_batched(
-        || context.clone(),
-        |ctx| {
-          let result = rt
-            .block_on(instance.execute(middleware, ctx, black_box(&config)))
-            .expect("execute");
-          assert!(result.successful, "{:?}", result.error_message);
-          result
-        },
-        BatchSize::SmallInput,
-      );
+      b.iter_batched(|| context.clone(), &mut execute, BatchSize::SmallInput);
+    });
+  }
+}
+
+fn pdk_failed_step(c: &mut Criterion) {
+  let rt = Runtime::new().expect("tokio runtime");
+  let (engine, _cache) = engine();
+  let mut instance = rt
+    .block_on(Plugin::instantiate(
+      &engine,
+      PDK_SAMPLE,
+      instance_config(),
+      Arc::new(NullSink),
+    ))
+    .expect("instantiate");
+  rt.block_on(instance.init(&serde_json::json!({}))).expect("init");
+  let mut group = c.benchmark_group("pdk_failed_step");
+  for (name, step, config, expected) in [
+    ("literal", "fail", serde_json::json!({}), "intentional failure"),
+    (
+      "config_error",
+      "fail",
+      serde_json::json!({ "label": "[]" }),
+      "config error: expected object, got []",
+    ),
+    (
+      "invalid_input",
+      "echo",
+      serde_json::json!([]),
+      "invalid input for `echo`: config error: expected object, got []",
+    ),
+  ] {
+    let context = release_context(step);
+    let mut execute = |ctx| rt.block_on(instance.execute(step, ctx, black_box(&config))).expect("execute");
+    let result = execute(context.clone());
+    assert!(!result.successful);
+    assert_eq!(result.error_message.as_deref(), Some(expected));
+    assert!(result.output.is_empty());
+    assert!(result.warnings.is_empty());
+
+    group.bench_function(name, |b| {
+      b.iter_batched(|| context.clone(), &mut execute, BatchSize::SmallInput);
     });
   }
 }
@@ -690,6 +738,7 @@ criterion_group!(
   parse_release_config,
   load_plugin,
   execute_middleware,
+  pdk_failed_step,
   pdk_file_path,
   compute_in_plugin,
   stop_at_cpu_time_limit,

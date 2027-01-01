@@ -270,9 +270,9 @@ fn expand(decl: &PluginDecl) -> proc_macro2::TokenStream {
               #config_attach
               match middleware.as_str() {
                   #(#exec_arms)*
-                  other => ::moonlit_pdk::MiddlewareResult::<()>::failure(
+                  other => ::moonlit_pdk::__failure(
                       ::std::format!("unknown middleware: {}", other)
-                  ).into_wit(),
+                  ),
               }
           }
       }
@@ -357,15 +357,13 @@ fn exec_arms(mws: &[Type]) -> Vec<proc_macro2::TokenStream> {
                   match ::moonlit_pdk::config::from_json_value(&config) {
                       Ok(c) => c,
                       Err(e) => {
-                          return ::moonlit_pdk::MiddlewareResult::<
-                              <#m as ::moonlit_pdk::Middleware>::Output,
-                          >::failure(
+                          return ::moonlit_pdk::__failure(
                               ::std::format!("invalid input for `{}`: {}", middleware, e)
-                          ).into_wit();
+                          );
                       }
                   };
               let mw = <#m as ::core::default::Default>::default();
-              ::moonlit_pdk::Middleware::execute(&mw, &ctx, input).into_wit()
+              ::moonlit_pdk::__dispatch(&mw, &ctx, input).into_wit()
           }
       }
     })
@@ -603,6 +601,38 @@ mod tests {
     assert!(
       network.contains("PermissionKind :: Network") && network.contains("optional : true"),
       "got: {network}"
+    );
+  }
+
+  #[test]
+  fn each_middleware_gets_a_list_entry_and_a_dispatch_arm() {
+    let middlewares = [syn::parse_quote!(First), syn::parse_quote!(Second)];
+    let entries = list_entries(&middlewares);
+    let arms = exec_arms(&middlewares);
+    assert_eq!(entries.len(), 2);
+    assert_eq!(arms.len(), 2);
+    for (index, ty) in ["First", "Second"].into_iter().enumerate() {
+      let name = format!("< {ty} as :: moonlit_pdk :: Middleware > :: NAME");
+      let entry = entries[index].to_string();
+      let arm = arms[index].to_string();
+      assert!(entry.contains(&name), "got: {entry}");
+      assert!(arm.starts_with(&format!("{name} =>")), "got: {arm}");
+      assert!(arm.contains(":: moonlit_pdk :: __dispatch"), "got: {arm}");
+    }
+  }
+
+  #[test]
+  fn state_and_config_types_reach_the_generated_code() {
+    let ty = syn::parse_quote!(Mine);
+    let (state, attach_state) = state_tokens(Some(&ty));
+    let (config, init, attach_config) = config_tokens(Some(&ty));
+    assert!(state.to_string().contains("OnceLock < Mine >"), "got: {state}");
+    assert!(attach_state.to_string().contains("with_state"), "got: {attach_state}");
+    assert!(config.to_string().contains("OnceLock < Mine >"), "got: {config}");
+    assert!(init.to_string().contains("let parsed : Mine"), "got: {init}");
+    assert!(
+      attach_config.to_string().contains("with_plugin_config"),
+      "got: {attach_config}"
     );
   }
 
