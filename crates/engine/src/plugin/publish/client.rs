@@ -115,7 +115,7 @@ mod tests {
   use crate::plugin::artifact::tests::metadata;
   use crate::plugin::resolver::oci::CONFIG_MEDIA_TYPE;
   use crate::plugin::resolver::tests::{
-    BASIC, REFUSED_SIGN_IN, SIGNED_IN, basic_challenge, challenge, sign_in, store_token, token_exchange, unused_token_server,
+    BASIC, SIGNED_IN, basic_challenge, challenge, refused_sign_in, sign_in, store_token, token_exchange, unused_token_server,
   };
   use crate::plugin::world::WorldError;
   use crate::plugin::world::tests::component_importing;
@@ -376,7 +376,7 @@ mod tests {
     let err = push_to(&server, home.path()).await.unwrap_err();
     token_server.verify().await;
     assert!(
-      matches!(&err, PublishError::Auth(message) if message == REFUSED_SIGN_IN),
+      matches!(&err, PublishError::Auth(message) if message == &refused_sign_in(&server)),
       "{err:?}"
     );
   }

@@ -72,8 +72,8 @@ fn moonlit_auth(host: &str, home: &Path) -> Option<RegistryAuth> {
 #[must_use]
 pub(crate) fn registry_error_message(err: &OciDistributionError) -> String {
   match err {
-    OciDistributionError::UntrustedTokenRealm { .. } => {
-      "the registry asks to sign in at an address Moonlit does not trust, so no credentials were sent there".to_string()
+    OciDistributionError::UntrustedTokenRealm { registry } => {
+      format!("{registry} asks to sign in at an address Moonlit does not trust, so no credentials were sent there")
     }
     _ => err.to_string(),
   }

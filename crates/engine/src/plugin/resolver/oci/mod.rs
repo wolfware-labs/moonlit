@@ -142,7 +142,7 @@ mod tests {
   use super::*;
   use crate::cache::Clock;
   use crate::plugin::resolver::tests::{
-    BASIC, HANG_GUARD, REFUSED_SIGN_IN, SIGNED_IN, basic_challenge, challenge, sign_in, stalling_server, store_token,
+    BASIC, HANG_GUARD, SIGNED_IN, basic_challenge, challenge, refused_sign_in, sign_in, stalling_server, store_token,
     token_exchange, unused_token_server,
   };
   use sha2::{Digest, Sha256};
@@ -597,7 +597,7 @@ mod tests {
 
     token_server.verify().await;
     assert!(
-      matches!(&err, ResolveError::Auth(message) if message == REFUSED_SIGN_IN),
+      matches!(&err, ResolveError::Auth(message) if message == &refused_sign_in(&server)),
       "{err:?}"
     );
   }

@@ -35,8 +35,13 @@ pub(crate) mod tests {
   pub(crate) const SIGNED_IN: (&str, &str) = ("Authorization", "Bearer registry-jwt");
 
   pub(crate) const BASIC: (&str, &str) = ("Authorization", "Basic dG9rZW46bWxwX3NlY3JldA==");
-  pub(crate) const REFUSED_SIGN_IN: &str =
-    "the registry asks to sign in at an address Moonlit does not trust, so no credentials were sent there";
+
+  pub(crate) fn refused_sign_in(server: &MockServer) -> String {
+    format!(
+      "{} asks to sign in at an address Moonlit does not trust, so no credentials were sent there",
+      server.address()
+    )
+  }
 
   pub(crate) fn basic_challenge() -> ResponseTemplate {
     ResponseTemplate::new(401).insert_header("WWW-Authenticate", r#"Basic realm="registry""#)
