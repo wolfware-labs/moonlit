@@ -3,7 +3,7 @@ use std::hint::black_box;
 use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
 use moonlit_engine::cache::{Cache, PluginMeta, SystemClock};
 use moonlit_engine::plugin::permissions::{DeclaredPermission, PermissionKind};
-use moonlit_engine::plugin::publish::{OciPushClient, PluginArtifactMetadata, publish_plugin};
+use moonlit_engine::plugin::publish::{OciPushClient, PluginArtifactMetadata, PublishError, publish_plugin};
 use moonlit_engine::plugin::resolver::{PluginSource, ResolveError, ResolveOptions, resolve};
 use sha2::{Digest, Sha256};
 use tokio::runtime::Runtime;
@@ -116,20 +116,8 @@ async fn publishing_registry() -> MockServer {
   server
 }
 
-fn publish_oci_plugin(c: &mut Criterion) {
-  let rt = Runtime::new().expect("tokio runtime");
-  let server = rt.block_on(publishing_registry());
-  let host = server.address().to_string();
-  let reference = format!("{host}/w/plugin:0.1.0");
-  let home = tempfile::tempdir().expect("registry home");
-  let config = home.path().join(".config/moonlit");
-  std::fs::create_dir_all(&config).expect("config dir");
-  std::fs::write(
-    config.join("credentials.toml"),
-    format!("[registries.\"{host}\"]\ntoken = \"mlp_secret\"\n"),
-  )
-  .expect("store token");
-  let meta = PluginArtifactMetadata {
+fn publish_metadata() -> PluginArtifactMetadata {
+  PluginArtifactMetadata {
     plugin_name: "test-plugin".to_string(),
     version: "0.1.0".to_string(),
     description: "benchmark".to_string(),
@@ -143,7 +131,23 @@ fn publish_oci_plugin(c: &mut Criterion) {
       reason: "benchmark".to_string(),
       optional: false,
     }],
-  };
+  }
+}
+
+fn publish_oci_plugin(c: &mut Criterion) {
+  let rt = Runtime::new().expect("tokio runtime");
+  let server = rt.block_on(publishing_registry());
+  let host = server.address().to_string();
+  let reference = format!("{host}/w/plugin:0.1.0");
+  let home = tempfile::tempdir().expect("registry home");
+  let config = home.path().join(".config/moonlit");
+  std::fs::create_dir_all(&config).expect("config dir");
+  std::fs::write(
+    config.join("credentials.toml"),
+    format!("[registries.\"{host}\"]\ntoken = \"mlp_secret\"\n"),
+  )
+  .expect("store token");
+  let meta = publish_metadata();
   let setup = || (OciPushClient::with_plain_http_for(&host), FIXTURE.to_vec(), meta.clone());
   let publish = |(client, wasm, meta): (OciPushClient, Vec<u8>, PluginArtifactMetadata)| {
     rt.block_on(publish_plugin(black_box(&reference), wasm, meta, home.path(), &client))
@@ -153,6 +157,48 @@ fn publish_oci_plugin(c: &mut Criterion) {
   c.bench_function("publish_oci_plugin", |b| {
     b.iter_batched(setup, publish, BatchSize::PerIteration);
   });
+}
+
+async fn refusing_publish_registry(status: u16) -> MockServer {
+  let server = MockServer::builder().disable_request_recording().start().await;
+  Mock::given(method("GET"))
+    .and(path("/v2/"))
+    .respond_with(ResponseTemplate::new(200))
+    .mount(&server)
+    .await;
+  Mock::given(method("POST"))
+    .and(path("/v2/w/plugin/blobs/uploads/"))
+    .respond_with(ResponseTemplate::new(status))
+    .expect(1..)
+    .mount(&server)
+    .await;
+  server
+}
+
+fn refuse_oci_publish(c: &mut Criterion) {
+  let rt = Runtime::new().expect("tokio runtime");
+  let home = tempfile::tempdir().expect("registry home");
+  let meta = publish_metadata();
+  let mut group = c.benchmark_group("refuse_oci_publish");
+  for (name, status) in [("forbidden", 403), ("unavailable", 500)] {
+    let server = rt.block_on(refusing_publish_registry(status));
+    let host = server.address().to_string();
+    let reference = format!("{host}/w/plugin:0.1.0");
+    let setup = || (OciPushClient::with_plain_http_for(&host), FIXTURE.to_vec(), meta.clone());
+    let publish = |(client, wasm, meta): (OciPushClient, Vec<u8>, PluginArtifactMetadata)| {
+      rt.block_on(publish_plugin(black_box(&reference), wasm, meta, home.path(), &client))
+        .unwrap_err()
+    };
+    let err = publish(setup());
+    assert!(
+      matches!((status, &err), (403, PublishError::Auth(_)) | (500, PublishError::Network(_))),
+      "{name}: {err:?}"
+    );
+    group.bench_function(name, |b| {
+      b.iter_batched(setup, publish, BatchSize::PerIteration);
+    });
+  }
+  group.finish();
 }
 
 async fn refusing_registry(response: ResponseTemplate) -> MockServer {
@@ -230,5 +276,12 @@ fn clean_cache(c: &mut Criterion) {
   });
 }
 
-criterion_group!(benches, pull_oci_plugin, publish_oci_plugin, clean_cache, refuse_oci_plugin);
+criterion_group!(
+  benches,
+  pull_oci_plugin,
+  publish_oci_plugin,
+  clean_cache,
+  refuse_oci_plugin,
+  refuse_oci_publish
+);
 criterion_main!(benches);
