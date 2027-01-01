@@ -1,4 +1,4 @@
-use crate::plugin::resolver::oci::error_class::{ErrorClass, error_class, registry_error_message};
+use crate::plugin::resolver::oci::error_class::{ErrorClass, error_class, failure_cause, registry_error_message};
 use crate::plugin::resolver::{CONNECT_TIMEOUT, READ_TIMEOUT, ResolveError};
 use oci_client::client::{ClientConfig, ClientProtocol};
 use oci_client::errors::OciDistributionError;
@@ -76,13 +76,13 @@ impl OciClient {
     reference: &Reference,
     auth: &RegistryAuth,
   ) -> Result<(OciImageManifest, String), ResolveError> {
-    // A refused sign-in is not final: a public plugin needs none, and the manifest request reports the rest.
-    let _ = self.0.auth(reference, auth, RegistryOperation::Pull).await;
+    // A failed sign-in is not final. Report it only if the registry then refuses the request.
+    let sign_in = self.0.auth(reference, auth, RegistryOperation::Pull).await.err();
     self
       .0
       .pull_image_manifest(reference, auth)
       .await
-      .map_err(|e| OciClient::map_oci_error(&e))
+      .map_err(|e| OciClient::map_oci_error(failure_cause(sign_in.as_ref(), &e)))
   }
 
   pub async fn pull_blob(&self, reference: &Reference, descriptor: &OciDescriptor) -> Result<Vec<u8>, ResolveError> {

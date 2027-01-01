@@ -139,7 +139,7 @@ fn parse_middlewares(config_json: &[u8]) -> Option<Vec<String>> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
   use super::error_class::ErrorClass;
   use super::*;
   use crate::cache::Clock;
@@ -338,9 +338,9 @@ mod tests {
       .respond_with(ResponseTemplate::new(status))
   }
 
-  async fn refuse_login(server: &MockServer, home: &Path) {
+  pub(crate) async fn refuse_login(server: &MockServer, home: &Path, status: u16) {
     store_token(server, home);
-    token_refusal(401).mount(server).await;
+    token_refusal(status).expect(1..).mount(server).await;
     Mock::given(method("GET"))
       .and(path("/v2/"))
       .respond_with(challenge(server))
@@ -350,18 +350,20 @@ mod tests {
 
   #[tokio::test]
   async fn an_expired_login_still_pulls_a_public_plugin() {
-    let server = MockServer::start().await;
-    let home = tempfile::tempdir().unwrap();
-    refuse_login(&server, home.path()).await;
-    mount_artifact(&server, Artifact::default(), None).await;
-    assert_eq!(pull_from(&server, home.path()).await.unwrap(), WASM);
+    for status in [401, 429, 503] {
+      let server = MockServer::start().await;
+      let home = tempfile::tempdir().unwrap();
+      refuse_login(&server, home.path(), status).await;
+      mount_artifact(&server, Artifact::default(), None).await;
+      assert_eq!(pull_from(&server, home.path()).await.unwrap(), WASM);
+    }
   }
 
   #[tokio::test]
   async fn a_private_plugin_with_a_refused_login_is_an_auth_error() {
     let server = MockServer::start().await;
     let home = tempfile::tempdir().unwrap();
-    refuse_login(&server, home.path()).await;
+    refuse_login(&server, home.path(), 401).await;
     Mock::given(method("GET"))
       .respond_with(challenge(&server))
       .mount(&server)
@@ -646,6 +648,39 @@ mod tests {
 
       let err = pull_from(&server, home.path()).await.unwrap_err();
       assert_refusal(&err, expected, status, "token");
+    }
+  }
+
+  #[tokio::test]
+  async fn a_failed_sign_in_service_is_the_cause_of_a_refused_pull() {
+    for (token, manifest, expected) in [
+      (503, 404, ErrorClass::NotFound),
+      (401, 403, ErrorClass::Auth),
+      (403, 403, ErrorClass::Auth),
+      (401, 401, ErrorClass::Auth),
+      (403, 401, ErrorClass::Auth),
+      (429, 403, ErrorClass::Registry),
+      (503, 403, ErrorClass::Registry),
+      (429, 401, ErrorClass::Registry),
+      (503, 401, ErrorClass::Registry),
+    ] {
+      let server = MockServer::start().await;
+      let home = tempfile::tempdir().unwrap();
+      refuse_login(&server, home.path(), token).await;
+      Mock::given(any())
+        .respond_with(ResponseTemplate::new(manifest))
+        .mount(&server)
+        .await;
+
+      let err = pull_from(&server, home.path()).await.unwrap_err();
+      assert_refusal(&err, expected, manifest, &format!("after token HTTP {token}"));
+      if let ResolveError::Auth(message) = &err {
+        assert!(message.contains("/v2/w/plugin/manifests/1.0.0"), "{err:?}");
+      }
+      if let ResolveError::Registry(message) = &err {
+        let cause = format!("the registry's sign-in service answered with HTTP {token}: ");
+        assert!(message.starts_with(&cause), "{err:?}");
+      }
     }
   }
 

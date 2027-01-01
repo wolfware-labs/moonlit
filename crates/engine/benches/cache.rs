@@ -211,8 +211,18 @@ fn refuse_oci_publish(c: &mut Criterion) {
 enum Refusal {
   Manifest(u16),
   Token(u16),
+  ForbiddenWithoutTokenService,
   ForeignSignIn,
   RedirectLoop,
+}
+
+async fn refuse_token(server: &MockServer, status: u16) {
+  Mock::given(method("GET"))
+    .and(path("/v2/token"))
+    .respond_with(ResponseTemplate::new(status))
+    .expect(1..)
+    .mount(server)
+    .await;
 }
 
 async fn refusing_registry(refusal: Refusal) -> MockServer {
@@ -224,13 +234,17 @@ async fn refusing_registry(refusal: Refusal) -> MockServer {
       ResponseTemplate::new(status).set_body_string(body)
     }
     Refusal::Token(status) => {
+      refuse_token(&server, status).await;
+      token_challenge(&server)
+    }
+    Refusal::ForbiddenWithoutTokenService => {
+      refuse_token(&server, 503).await;
       Mock::given(method("GET"))
-        .and(path("/v2/token"))
-        .respond_with(ResponseTemplate::new(status))
-        .expect(1..)
+        .and(path("/v2/"))
+        .respond_with(token_challenge(&server))
         .mount(&server)
         .await;
-      token_challenge(&server)
+      ResponseTemplate::new(403)
     }
     Refusal::ForeignSignIn => {
       let challenge = r#"Bearer realm="https://auth.example.com/token",service="registry""#;
@@ -282,6 +296,7 @@ fn refuse_oci_plugin(c: &mut Criterion) {
     ("token_unauthorized", Refusal::Token(401)),
     ("token_rate_limited", Refusal::Token(429)),
     ("token_unavailable", Refusal::Token(503)),
+    ("forbidden_without_token_service", Refusal::ForbiddenWithoutTokenService),
     ("redirect_loop", Refusal::RedirectLoop),
   ] {
     let server = rt.block_on(refusing_registry(refusal));
@@ -293,7 +308,7 @@ fn refuse_oci_plugin(c: &mut Criterion) {
         ("missing", ResolveError::NotFound(_))
           | ("forbidden" | "foreign_sign_in" | "token_unauthorized", ResolveError::Auth(_))
           | (
-            "token_rate_limited" | "token_unavailable" | "redirect_loop",
+            "token_rate_limited" | "token_unavailable" | "forbidden_without_token_service" | "redirect_loop",
             ResolveError::Registry(_)
           )
       ),

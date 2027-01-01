@@ -2,7 +2,7 @@ use crate::plugin::artifact::{PluginArtifact, PluginArtifactMetadata};
 use crate::plugin::publish::error::PublishError;
 use crate::plugin::resolver::oci::auth::resolve_auth;
 use crate::plugin::resolver::oci::client::client_config;
-use crate::plugin::resolver::oci::error_class::{ErrorClass, error_class, registry_error_message};
+use crate::plugin::resolver::oci::error_class::{ErrorClass, error_class, failure_cause, registry_error_message};
 use crate::plugin::resolver::{CONNECT_TIMEOUT, READ_TIMEOUT};
 use oci_client::client::{ClientConfig, ClientProtocol, PushResponse};
 use oci_client::secrets::RegistryAuth;
@@ -56,7 +56,7 @@ impl PushClient for OciPushClient {
     auth: &RegistryAuth,
     artifact: &PluginArtifact,
   ) -> Result<PushResponse, PublishError> {
-    let _ = self.0.auth(reference, auth, RegistryOperation::Push).await;
+    let sign_in = self.0.auth(reference, auth, RegistryOperation::Push).await.err();
     self
       .0
       .push(
@@ -67,7 +67,7 @@ impl PushClient for OciPushClient {
         Some(artifact.manifest.clone()),
       )
       .await
-      .map_err(|e| map_push_error(&e))
+      .map_err(|e| map_push_error(failure_cause(sign_in.as_ref(), &e)))
   }
 }
 
@@ -116,6 +116,7 @@ mod tests {
   use crate::plugin::artifact::LAYER_MEDIA_TYPE;
   use crate::plugin::artifact::tests::metadata;
   use crate::plugin::resolver::oci::CONFIG_MEDIA_TYPE;
+  use crate::plugin::resolver::oci::tests::refuse_login;
   use crate::plugin::resolver::tests::{
     BASIC, SIGNED_IN, basic_challenge, challenge, refused_sign_in, sign_in, store_token, token_exchange, unused_token_server,
   };
@@ -346,6 +347,43 @@ mod tests {
 
     let outcome = push_to(&server, home.path()).await.unwrap();
     assert_eq!(outcome.digest, "sha256:feed");
+  }
+
+  #[tokio::test]
+  async fn a_failed_sign_in_service_is_the_cause_of_a_refused_push() {
+    for (upload, challenged) in [(401, true), (403, false), (401, false)] {
+      let statuses: &[u16] = if challenged { &[429, 503] } else { &[401, 403, 429, 503] };
+      for &token in statuses {
+        let server = MockServer::start().await;
+        let home = tempfile::tempdir().unwrap();
+        refuse_login(&server, home.path(), token).await;
+        let refusal = if challenged {
+          challenge(&server)
+        } else {
+          ResponseTemplate::new(upload)
+        };
+        Mock::given(method("POST"))
+          .and(path(UPLOADS))
+          .respond_with(refusal)
+          .expect(1..)
+          .mount(&server)
+          .await;
+
+        let err = push_to(&server, home.path()).await.unwrap_err();
+        if matches!(token, 401 | 403) {
+          assert!(
+            matches!(&err, PublishError::Auth(message) if message.contains(UPLOADS)),
+            "token {token}, upload {upload}: expected the upload refusal, got {err:?}"
+          );
+        } else {
+          let cause = format!("the registry's sign-in service answered with HTTP {token}: ");
+          assert!(
+            matches!(&err, PublishError::Network(message) if message.starts_with(&cause)),
+            "token {token}, upload {upload}, challenged {challenged}: expected Network, got {err:?}"
+          );
+        }
+      }
+    }
   }
 
   #[tokio::test]

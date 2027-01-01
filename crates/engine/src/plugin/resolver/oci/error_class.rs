@@ -56,6 +56,19 @@ pub(crate) fn error_class(err: &OciDistributionError) -> ErrorClass {
   }
 }
 
+/// If the sign-in service failed, a registry that then refuses the unsigned request says nothing about the login.
+/// Report the sign-in error in that case.
+#[must_use]
+pub(crate) fn failure_cause<'a>(
+  sign_in: Option<&'a OciDistributionError>,
+  request: &'a OciDistributionError,
+) -> &'a OciDistributionError {
+  match sign_in {
+    Some(cause) if error_class(request) == ErrorClass::Auth && error_class(cause) != ErrorClass::Auth => cause,
+    _ => request,
+  }
+}
+
 /// The status decides. The codes only add a sign-in problem to a 404, and decide for the statuses that say nothing.
 #[must_use]
 fn refusal_class(status: u16, errors: &[OciError]) -> ErrorClass {
