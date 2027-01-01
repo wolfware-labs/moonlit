@@ -137,3 +137,8 @@ async fn a_run_still_names_an_incompatible_plugin() {
       .stderr(contains("built for moonlit:plugin@0.3.0"));
   }
 }
+
+#[test]
+fn signing_in_says_why_it_fails() {
+  assert_explained(moonlit().args(["login", UNUSED]).assert(), 1);
+}
