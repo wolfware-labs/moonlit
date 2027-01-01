@@ -25,8 +25,8 @@ impl From<String> for MiddlewareError {
   }
 }
 
-impl From<&'static str> for MiddlewareError {
-  fn from(message: &'static str) -> Self {
+impl From<&str> for MiddlewareError {
+  fn from(message: &str) -> Self {
     Self(message.to_owned())
   }
 }
@@ -209,6 +209,14 @@ mod tests {
     ] {
       assert_eq!(error.to_string(), expected);
     }
+  }
+
+  #[test]
+  fn middleware_error_keeps_a_borrowed_message() {
+    let message = String::from("borrowed error");
+    let error = MiddlewareError::from(message.as_str());
+    drop(message);
+    assert_eq!(error.to_string(), "borrowed error");
   }
 
   #[test]
