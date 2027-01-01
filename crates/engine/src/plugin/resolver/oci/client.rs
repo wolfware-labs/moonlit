@@ -111,6 +111,31 @@ impl OciClient {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::plugin::resolver::tests::{CUT_REPLY, closing_server};
+
+  #[tokio::test]
+  async fn a_connection_dropped_before_or_during_the_answer_is_a_network_error() {
+    let descriptor = OciDescriptor {
+      digest: format!("sha256:{}", "0".repeat(64)),
+      size: 100,
+      ..OciDescriptor::default()
+    };
+    for reply in [b"".as_slice(), CUT_REPLY] {
+      let host = closing_server(reply).await.to_string();
+      let client = OciClient::with_plain_http_for(&host);
+      let reference = format!("{host}/w/plugin:1.0.0").parse().unwrap();
+      let manifest = client
+        .pull_image_manifest(&reference, &RegistryAuth::Anonymous)
+        .await
+        .unwrap_err();
+      let layer = client.pull_blob(&reference, &descriptor).await.unwrap_err();
+      assert!(
+        matches!((&manifest, &layer), (ResolveError::Network(_), ResolveError::Network(_))),
+        "reply {:?}, manifest {manifest:?}, layer {layer:?}",
+        std::str::from_utf8(reply).unwrap()
+      );
+    }
+  }
 
   #[test]
   fn client_config_trusts_the_sign_in_server_of_registries_that_use_another_one() {

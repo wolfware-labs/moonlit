@@ -1,4 +1,5 @@
 use std::hint::black_box;
+use std::net::SocketAddr;
 
 use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
 use moonlit_engine::cache::{Cache, PluginMeta, SystemClock};
@@ -6,6 +7,7 @@ use moonlit_engine::plugin::permissions::{DeclaredPermission, PermissionKind};
 use moonlit_engine::plugin::publish::{OciPushClient, PluginArtifactMetadata, PublishError, publish_plugin};
 use moonlit_engine::plugin::resolver::{PluginSource, ResolveError, ResolveOptions, resolve};
 use sha2::{Digest, Sha256};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::runtime::Runtime;
 use wiremock::matchers::{header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -210,11 +212,13 @@ enum Refusal {
   Manifest(u16),
   Token(u16),
   ForeignSignIn,
+  RedirectLoop,
 }
 
 async fn refusing_registry(refusal: Refusal) -> MockServer {
   let server = MockServer::builder().disable_request_recording().start().await;
   let response = match refusal {
+    Refusal::RedirectLoop => ResponseTemplate::new(302).insert_header("Location", "/loop"),
     Refusal::Manifest(status) => {
       let body = r#"{"errors":[{"code":"ARTIFACT_LOCKED","message":"artifact is locked"}]}"#;
       ResponseTemplate::new(status).set_body_string(body)
@@ -237,9 +241,39 @@ async fn refusing_registry(refusal: Refusal) -> MockServer {
   server
 }
 
+fn failed_pull(
+  rt: &Runtime,
+  host: SocketAddr,
+) -> impl Fn((tempfile::TempDir, Cache)) -> (tempfile::TempDir, ResolveError) + '_ {
+  let source = PluginSource::Oci(format!("{host}/w/plugin:1.0.0"));
+  let options = ResolveOptions::default();
+  move |(dir, cache)| {
+    let err = rt.block_on(resolve(black_box(&source), &options, &cache, None)).unwrap_err();
+    (dir, black_box(err))
+  }
+}
+
+fn drop_oci_download(c: &mut Criterion) {
+  let rt = Runtime::new().expect("tokio runtime");
+  let listener = rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).expect("listen");
+  let pull = failed_pull(&rt, listener.local_addr().expect("local address"));
+  rt.spawn(async move {
+    let mut request = [0; 4096];
+    while let Ok((mut stream, _)) = listener.accept().await {
+      if matches!(stream.read(&mut request).await, Ok(1..)) {
+        let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nabc").await;
+      }
+    }
+  });
+  let (_, err) = pull(empty_cache());
+  assert!(matches!(err, ResolveError::Network(_)), "{err:?}");
+  c.bench_function("drop_oci_download", |b| {
+    b.iter_batched(empty_cache, &pull, BatchSize::PerIteration);
+  });
+}
+
 fn refuse_oci_plugin(c: &mut Criterion) {
   let rt = Runtime::new().expect("tokio runtime");
-  let options = ResolveOptions::default();
   let mut group = c.benchmark_group("refuse_oci_plugin");
   for (name, refusal) in [
     ("forbidden", Refusal::Manifest(403)),
@@ -248,25 +282,25 @@ fn refuse_oci_plugin(c: &mut Criterion) {
     ("token_unauthorized", Refusal::Token(401)),
     ("token_rate_limited", Refusal::Token(429)),
     ("token_unavailable", Refusal::Token(503)),
+    ("redirect_loop", Refusal::RedirectLoop),
   ] {
     let server = rt.block_on(refusing_registry(refusal));
-    let source = PluginSource::Oci(format!("{}/w/plugin:1.0.0", server.address()));
-    let pull = |(dir, cache): (tempfile::TempDir, Cache)| {
-      let err = rt.block_on(resolve(black_box(&source), &options, &cache, None)).unwrap_err();
-      (dir, black_box(err))
-    };
+    let pull = failed_pull(&rt, *server.address());
     let (_, err) = pull(empty_cache());
     assert!(
       matches!(
         (name, &err),
         ("missing", ResolveError::NotFound(_))
           | ("forbidden" | "foreign_sign_in" | "token_unauthorized", ResolveError::Auth(_))
-          | ("token_rate_limited" | "token_unavailable", ResolveError::Registry(_))
+          | (
+            "token_rate_limited" | "token_unavailable" | "redirect_loop",
+            ResolveError::Registry(_)
+          )
       ),
       "{name}: {err:?}"
     );
     group.bench_function(name, |b| {
-      b.iter_batched(empty_cache, pull, BatchSize::PerIteration);
+      b.iter_batched(empty_cache, &pull, BatchSize::PerIteration);
     });
   }
   group.finish();
@@ -311,6 +345,7 @@ criterion_group!(
   pull_oci_plugin,
   publish_oci_plugin,
   clean_cache,
+  drop_oci_download,
   refuse_oci_plugin,
   refuse_oci_publish
 );

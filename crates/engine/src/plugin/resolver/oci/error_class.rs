@@ -27,9 +27,10 @@ pub(crate) fn error_class(err: &OciDistributionError) -> ErrorClass {
     OciDistributionError::RegistryError { code, envelope, .. } => refusal_class(*code, &envelope.errors),
     OciDistributionError::ImageManifestNotFoundError(_) => ErrorClass::NotFound,
     OciDistributionError::DigestError(_) => ErrorClass::DigestMismatch,
-    OciDistributionError::RequestError(e) if e.is_connect() || e.is_timeout() || e.is_request() => ErrorClass::Network,
-    OciDistributionError::RequestError(_)
-    | OciDistributionError::TransportError(_)
+    // Any other reqwest error means that the exchange with the server broke off.
+    OciDistributionError::RequestError(e) if e.is_builder() || e.is_redirect() => ErrorClass::Registry,
+    OciDistributionError::RequestError(_) => ErrorClass::Network,
+    OciDistributionError::TransportError(_)
     | OciDistributionError::ConfigConversionError(_)
     | OciDistributionError::DigestRequired(_)
     | OciDistributionError::GenericError(_)
@@ -241,6 +242,20 @@ mod tests {
   async fn a_request_that_cannot_be_built_is_a_registry_error() {
     let err = reqwest::Client::new().get("not a url").send().await.unwrap_err();
     assert!(!err.is_connect() && !err.is_timeout() && !err.is_request());
+    assert_eq!(error_class(&err.into()), Registry);
+  }
+
+  #[tokio::test]
+  async fn a_redirect_that_never_ends_is_a_registry_error() {
+    use wiremock::matchers::any;
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+    let server = MockServer::start().await;
+    Mock::given(any())
+      .respond_with(ResponseTemplate::new(302).insert_header("Location", "/"))
+      .mount(&server)
+      .await;
+    let err = reqwest::Client::new().get(server.uri()).send().await.unwrap_err();
+    assert!(err.is_redirect(), "{err:?}");
     assert_eq!(error_class(&err.into()), Registry);
   }
 

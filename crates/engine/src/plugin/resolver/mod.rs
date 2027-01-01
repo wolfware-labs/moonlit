@@ -96,8 +96,18 @@ pub(crate) mod tests {
   /// Limit on the paused clock for a lookup given short timeouts: below the production ones, so ignoring the short ones fails.
   pub(crate) const HANG_GUARD: Duration = Duration::from_secs(5);
 
+  pub(crate) const CUT_REPLY: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nabc";
+
+  pub(crate) async fn closing_server(reply: &'static [u8]) -> std::net::SocketAddr {
+    reply_server(reply, false).await
+  }
+
   /// A loopback server that reads each request, sends `reply` and then stalls. It stops with the test's runtime.
   pub(crate) async fn stalling_server(reply: &'static [u8]) -> std::net::SocketAddr {
+    reply_server(reply, true).await
+  }
+
+  async fn reply_server(reply: &'static [u8], stall: bool) -> std::net::SocketAddr {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -107,8 +117,10 @@ pub(crate) mod tests {
           let mut request = [0; 1024];
           let _ = stream.read(&mut request).await;
           let _ = stream.write_all(reply).await;
-          // Hold the connection open until the client drops it.
-          let _ = tokio::io::copy(&mut stream, &mut tokio::io::sink()).await;
+          if stall {
+            // Hold the connection open until the client drops it.
+            let _ = tokio::io::copy(&mut stream, &mut tokio::io::sink()).await;
+          }
         });
       }
     });
