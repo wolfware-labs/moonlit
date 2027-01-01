@@ -7,6 +7,7 @@ use crate::plugin::resolver::oci::client::OciClient;
 use crate::plugin::resolver::{ProgressFn, ResolveError, ResolveOptions, ResolvedPlugin};
 use oci_client::Reference;
 use oci_client::manifest::OciImageManifest;
+use oci_client::secrets::RegistryAuth;
 use std::path::Path;
 
 pub const CONFIG_MEDIA_TYPE: &str = "application/vnd.wasm.config.v0+json";
@@ -19,15 +20,23 @@ pub async fn resolve_oci(
   progress: Option<ProgressFn<'_>>,
 ) -> Result<ResolvedPlugin, ResolveError> {
   let home = crate::paths::home_dir().unwrap_or_default();
-  let registry = raw_ref
-    .parse::<Reference>()
-    .map(|r| r.registry().to_string())
-    .unwrap_or_default();
-  resolve_with(&OciClient::for_registry(&registry), &home, raw_ref, opts, cache, progress).await
+  resolve_with(OciClient::for_registry, &home, raw_ref, opts, cache, progress).await
 }
 
+/// Builds the client and asks the registry for the manifest. Returns the client too, which then pulls the plugin's files.
+async fn fetch_manifest(
+  connect: &impl Fn(&str) -> Result<OciClient, ResolveError>,
+  reference: &Reference,
+  auth: &RegistryAuth,
+) -> Result<(OciClient, OciImageManifest, String), ResolveError> {
+  let client = connect(reference.registry())?;
+  let (manifest, digest) = client.pull_image_manifest(reference, auth).await?;
+  Ok((client, manifest, digest))
+}
+
+/// `connect` gets the registry and builds a client only when the resolver needs the manifest.
 async fn resolve_with(
-  client: &OciClient,
+  connect: impl Fn(&str) -> Result<OciClient, ResolveError>,
   home: &Path,
   raw_ref: &str,
   opts: &ResolveOptions,
@@ -41,7 +50,7 @@ async fn resolve_with(
   let source = format!("oci://{raw_ref}");
 
   let mut network = false;
-  let mut fetched: Option<(OciImageManifest, String)> = None;
+  let mut fetched: Option<(OciClient, OciImageManifest, String)> = None;
 
   let manifest_digest: String = if let Some(pinned) = reference.digest() {
     pinned.to_string()
@@ -50,12 +59,12 @@ async fn resolve_with(
   } else if opts.offline {
     return Err(ResolveError::OfflineMiss(source));
   } else {
-    let (manifest, digest) = client.pull_image_manifest(&reference, &auth).await?;
+    let (client, manifest, digest) = fetch_manifest(&connect, &reference, &auth).await?;
     network = true;
     cache
       .write_ref(raw_ref, &digest)
       .map_err(|e| ResolveError::Io(e.to_string()))?;
-    fetched = Some((manifest, digest.clone()));
+    fetched = Some((client, manifest, digest.clone()));
     digest
   };
 
@@ -76,9 +85,10 @@ async fn resolve_with(
     return Err(ResolveError::OfflineMiss(source));
   }
 
-  let (manifest, fetched_digest) = match fetched {
-    Some(pair) => pair,
-    None => client.pull_image_manifest(&reference, &auth).await?,
+  let (client, manifest, fetched_digest) = if let Some(fetched) = fetched {
+    fetched
+  } else {
+    fetch_manifest(&connect, &reference, &auth).await?
   };
   let manifest_digest = fetched_digest;
   let cache_key = manifest_digest.replace(':', "-");
@@ -291,15 +301,21 @@ pub(crate) mod tests {
   }
 
   async fn resolve_from(
-    host: &str,
     raw_ref: &str,
     offline: bool,
     cache: &Cache,
     progress: Option<ProgressFn<'_>>,
   ) -> Result<ResolvedPlugin, ResolveError> {
     let home = tempfile::tempdir().unwrap();
-    let client = OciClient::with_plain_http_for(host);
-    resolve_with(&client, home.path(), raw_ref, &opts(offline), cache, progress).await
+    resolve_with(
+      OciClient::with_plain_http_for,
+      home.path(),
+      raw_ref,
+      &opts(offline),
+      cache,
+      progress,
+    )
+    .await
   }
 
   async fn pull_from(server: &MockServer, home: &Path) -> Result<Vec<u8>, ResolveError> {
@@ -307,7 +323,7 @@ pub(crate) mod tests {
     let dir = tempfile::tempdir().unwrap();
     let cache = cache_at(&dir, &Arc::new(AtomicU64::new(1_000)));
     let resolved = resolve_with(
-      &OciClient::with_plain_http_for(&host),
+      OciClient::with_plain_http_for,
       home,
       &format!("{host}/w/plugin:1.0.0"),
       &opts(false),
@@ -418,9 +434,7 @@ pub(crate) mod tests {
     let seen = Mutex::new(Vec::new());
     let report = |received: u64, total: Option<u64>| seen.lock().unwrap().push((received, total));
 
-    let resolved = resolve_from(&registry.host, &raw_ref, false, &cache, Some(&report))
-      .await
-      .unwrap();
+    let resolved = resolve_from(&raw_ref, false, &cache, Some(&report)).await.unwrap();
 
     assert!(!resolved.cached);
     assert_eq!(resolved.source, format!("oci://{raw_ref}"));
@@ -446,9 +460,9 @@ pub(crate) mod tests {
     let dir = tempfile::tempdir().unwrap();
     let cache = cache_at(&dir, &Arc::new(AtomicU64::new(1_000)));
     let raw_ref = format!("{}/w/plugin:1.0.0", registry.host);
-    resolve_from(&registry.host, &raw_ref, false, &cache, None).await.unwrap();
+    resolve_from(&raw_ref, false, &cache, None).await.unwrap();
 
-    let again = resolve_from(&registry.host, &raw_ref, true, &cache, None).await.unwrap();
+    let again = resolve_from(&raw_ref, true, &cache, None).await.unwrap();
 
     assert!(again.cached);
     assert_eq!(again.middlewares, Some(vec!["build".to_string(), "test".to_string()]));
@@ -461,11 +475,11 @@ pub(crate) mod tests {
     let now = Arc::new(AtomicU64::new(1_000));
     let cache = cache_at(&dir, &now);
     let raw_ref = format!("{}/w/plugin:1.0.0", registry.host);
-    resolve_from(&registry.host, &raw_ref, false, &cache, None).await.unwrap();
+    resolve_from(&raw_ref, false, &cache, None).await.unwrap();
     now.fetch_add(16 * 60, Ordering::SeqCst);
 
-    let offline = resolve_from(&registry.host, &raw_ref, true, &cache, None).await.unwrap_err();
-    let online = resolve_from(&registry.host, &raw_ref, false, &cache, None).await.unwrap();
+    let offline = resolve_from(&raw_ref, true, &cache, None).await.unwrap_err();
+    let online = resolve_from(&raw_ref, false, &cache, None).await.unwrap();
 
     assert!(matches!(offline, ResolveError::OfflineMiss(_)));
     assert!(!online.cached);
@@ -479,8 +493,8 @@ pub(crate) mod tests {
     let cache = cache_at(&dir, &Arc::new(AtomicU64::new(1_000)));
     let raw_ref = format!("{}/w/plugin@{}", registry.host, registry.manifest_digest);
 
-    let resolved = resolve_from(&registry.host, &raw_ref, false, &cache, None).await.unwrap();
-    let cached = resolve_from(&registry.host, &raw_ref, true, &cache, None).await.unwrap();
+    let resolved = resolve_from(&raw_ref, false, &cache, None).await.unwrap();
+    let cached = resolve_from(&raw_ref, true, &cache, None).await.unwrap();
 
     assert!(!resolved.cached);
     assert_eq!(resolved.digest, Some(registry.manifest_digest));
@@ -492,7 +506,7 @@ pub(crate) mod tests {
     let dir = tempfile::tempdir().unwrap();
     let cache = cache_at(&dir, &Arc::new(AtomicU64::new(1_000)));
 
-    let err = resolve_from("127.0.0.1:9", "127.0.0.1:9/w/plugin:1.0.0", true, &cache, None)
+    let err = resolve_from("127.0.0.1:9/w/plugin:1.0.0", true, &cache, None)
       .await
       .unwrap_err();
 
@@ -509,7 +523,7 @@ pub(crate) mod tests {
     let raw_ref = "127.0.0.1:9/w/plugin:1.0.0";
     cache.write_ref(raw_ref, "sha256:abc").unwrap();
 
-    let err = resolve_from("127.0.0.1:9", raw_ref, true, &cache, None).await.unwrap_err();
+    let err = resolve_from(raw_ref, true, &cache, None).await.unwrap_err();
 
     assert!(matches!(err, ResolveError::OfflineMiss(_)), "{err:?}");
   }
@@ -519,9 +533,7 @@ pub(crate) mod tests {
     let dir = tempfile::tempdir().unwrap();
     let cache = cache_at(&dir, &Arc::new(AtomicU64::new(1_000)));
 
-    let err = resolve_from("127.0.0.1:9", "::not a ref::", false, &cache, None)
-      .await
-      .unwrap_err();
+    let err = resolve_from("::not a ref::", false, &cache, None).await.unwrap_err();
 
     assert!(matches!(err, ResolveError::InvalidReference(_)), "{err:?}");
   }
@@ -531,7 +543,7 @@ pub(crate) mod tests {
     let dir = tempfile::tempdir().unwrap();
     let cache = cache_at(&dir, &Arc::new(AtomicU64::new(1_000)));
     let raw_ref = format!("{}/w/plugin:1.0.0", registry.host);
-    resolve_from(&registry.host, &raw_ref, false, &cache, None).await.unwrap_err()
+    resolve_from(&raw_ref, false, &cache, None).await.unwrap_err()
   }
 
   #[tokio::test]
@@ -722,7 +734,7 @@ pub(crate) mod tests {
     let cache = cache_at(&dir, &Arc::new(AtomicU64::new(1_000)));
     let raw_ref = format!("{}/w/plugin:1.0.0", registry.host);
 
-    let resolved = resolve_from(&registry.host, &raw_ref, false, &cache, None).await.unwrap();
+    let resolved = resolve_from(&raw_ref, false, &cache, None).await.unwrap();
 
     assert_eq!(resolved.middlewares, None);
   }
@@ -736,7 +748,7 @@ pub(crate) mod tests {
     let cache = Cache::with_root_and_clock(blocker, Box::new(ManualClock(Arc::new(AtomicU64::new(1_000)))));
     let raw_ref = format!("{}/w/plugin:1.0.0", registry.host);
 
-    let err = resolve_from(&registry.host, &raw_ref, false, &cache, None).await.unwrap_err();
+    let err = resolve_from(&raw_ref, false, &cache, None).await.unwrap_err();
 
     assert!(matches!(err, ResolveError::Io(_)), "{err:?}");
   }
@@ -749,7 +761,7 @@ pub(crate) mod tests {
     std::fs::write(dir.path().join("plugins"), b"file").unwrap();
     let raw_ref = format!("{}/w/plugin:1.0.0", registry.host);
 
-    let err = resolve_from(&registry.host, &raw_ref, false, &cache, None).await.unwrap_err();
+    let err = resolve_from(&raw_ref, false, &cache, None).await.unwrap_err();
 
     assert!(matches!(err, ResolveError::Io(_)), "{err:?}");
     assert_eq!(
@@ -763,7 +775,7 @@ pub(crate) mod tests {
     let dir = tempfile::tempdir().unwrap();
     let cache = cache_at(&dir, &Arc::new(AtomicU64::new(1_000)));
     let raw_ref = format!("{host}/w/plugin:1.0.0");
-    resolve_from(&host, &raw_ref, false, &cache, None).await.unwrap_err()
+    resolve_from(&raw_ref, false, &cache, None).await.unwrap_err()
   }
 
   fn assert_refusal(err: &ResolveError, expected: ErrorClass, status: u16, body: &str) {
@@ -827,9 +839,52 @@ pub(crate) mod tests {
     assert_eq!(parse_middlewares(br#"{"moonlit":{}}"#), None);
   }
 
+  #[tokio::test]
+  async fn only_a_pull_needs_a_client() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = cache_at(&dir, &Arc::new(AtomicU64::new(1_000)));
+    let home = tempfile::tempdir().unwrap();
+    let cached = format!("sha256:{}", "a".repeat(64));
+    let missing = format!("reg.example.com/w/plugin@sha256:{}", "b".repeat(64));
+    let tagged = "reg.example.com/w/plugin:1.0.0";
+    let resolve = |raw_ref: String, offline: bool| {
+      let (cache, home) = (&cache, home.path());
+      async move {
+        let connect = |registry: &str| Err(ResolveError::Network(format!("no client for {registry}")));
+        resolve_with(connect, home, &raw_ref, &opts(offline), cache, None).await
+      }
+    };
+
+    for raw_ref in [tagged, &missing] {
+      let err = resolve(raw_ref.to_string(), true).await.unwrap_err();
+      assert!(matches!(err, ResolveError::OfflineMiss(_)), "{raw_ref}: {err:?}");
+      let err = resolve(raw_ref.to_string(), false).await.unwrap_err();
+      assert!(
+        matches!(&err, ResolveError::Network(m) if m == "no client for reg.example.com"),
+        "{raw_ref}: {err:?}"
+      );
+    }
+    let err = resolve("not a reference".to_string(), false).await.unwrap_err();
+    assert!(matches!(err, ResolveError::InvalidReference(_)), "{err:?}");
+
+    let meta = PluginMeta {
+      source: format!("oci://{tagged}"),
+      digest: Some(cached.clone()),
+      layer_digest: None,
+      size: WASM.len() as u64,
+      pulled_at: cache.now_unix(),
+      middlewares: None,
+    };
+    cache.store_plugin(&cached.replace(':', "-"), &meta, WASM).unwrap();
+    cache.write_ref(tagged, &cached).unwrap();
+    for raw_ref in [tagged.to_string(), format!("reg.example.com/w/plugin@{cached}")] {
+      assert!(resolve(raw_ref, false).await.unwrap().cached);
+    }
+  }
+
   #[test]
   fn the_production_client_is_constructible() {
-    let _client = OciClient::for_registry("registry.moonlit.rs");
+    assert!(OciClient::for_registry("registry.moonlit.rs").is_ok());
   }
 
   #[tokio::test(start_paused = true)]
@@ -839,12 +894,14 @@ pub(crate) mod tests {
     let dir = tempfile::tempdir().unwrap();
     let cache = cache_at(&dir, &Arc::new(AtomicU64::new(1_000)));
     let home = tempfile::tempdir().unwrap();
-    let client = OciClient::with_plain_http_and_timeouts(&host, Duration::from_millis(200), Duration::from_millis(200));
+    let connect = |registry: &str| {
+      OciClient::with_plain_http_and_timeouts(registry, Duration::from_millis(200), Duration::from_millis(200))
+    };
 
     let result = tokio::time::timeout(
       HANG_GUARD,
       resolve_with(
-        &client,
+        connect,
         home.path(),
         &format!("{host}/w/plugin:1.0.0"),
         &opts(false),

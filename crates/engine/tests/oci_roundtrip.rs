@@ -24,7 +24,7 @@ async fn publish_then_pull_roundtrips() {
   };
 
   let home = tempfile::tempdir().unwrap();
-  let outcome = publish_plugin(&raw_ref, wasm.clone(), meta, home.path(), &new_push_client())
+  let outcome = publish_plugin(&raw_ref, wasm.clone(), meta, home.path(), &new_push_client().unwrap())
     .await
     .expect("publish should succeed against the local registry");
   assert!(outcome.digest.starts_with("sha256:"), "digest = {}", outcome.digest);

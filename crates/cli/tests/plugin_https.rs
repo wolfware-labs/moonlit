@@ -117,7 +117,8 @@ fn says_why_https_fails_on_a_machine_without_authorities() {
   let unused_port = 1;
   get("https", "localhost", unused_port, Some(""))
     .code(4)
-    .stderr(contains("cannot verify HTTPS servers on this machine"));
+    .stderr(contains("cannot verify HTTPS servers on this machine"))
+    .stderr(contains("SSL_CERT_FILE"));
 }
 
 #[cfg(target_os = "linux")]

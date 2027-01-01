@@ -14,7 +14,7 @@ pub async fn login(host_arg: Option<String>) -> i32 {
   let http = match http_client(REQUEST_TIMEOUT) {
     Ok(c) => c,
     Err(e) => {
-      eprintln!("error: could not initialize the HTTP client: {e}");
+      eprintln!("error: {}", moonlit_engine::https::unavailable(&e));
       return 1;
     }
   };

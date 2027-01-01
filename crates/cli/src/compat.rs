@@ -16,6 +16,9 @@ pub enum Suggestion {
   NoneCompatible,
   NotFromRegistry,
   RegistryUnavailable,
+  NoRegistryClient {
+    text: String,
+  },
   RegistryDenied {
     host: String,
     status: u16,
@@ -50,7 +53,11 @@ pub async fn suggestions(list: &[IncompatiblePlugin], offline: bool) -> Vec<(Inc
       let client = match RegistryClient::for_host(&host) {
         Ok(client) => client,
         Err(error) => {
-          return group.into_iter().map(|(index, _)| (index, failed(&error, &host))).collect();
+          let suggestion = match error {
+            RegistryError::Unreachable(text) => Suggestion::NoRegistryClient { text },
+            other => failed(&other, &host),
+          };
+          return group.into_iter().map(|(index, _)| (index, suggestion.clone())).collect();
         }
       };
       let mut out = Vec::with_capacity(group.len());
@@ -162,6 +169,7 @@ pub fn hint(suggestion: &Suggestion, plugin: &IncompatiblePlugin) -> Option<Stri
       "registry at {host} answered {status} on /graphql, no version to suggest"
     )),
     Suggestion::RegistryError { text } => Some(format!("the registry answered with an error: {text}")),
+    Suggestion::NoRegistryClient { text } => Some(format!("no version to suggest: {text}")),
     Suggestion::RegistryUnavailable => None,
   }
 }
@@ -241,6 +249,13 @@ mod tests {
     assert!(entry(Suggestion::NoneCompatible).contains("no version of this plugin supports moonlit:plugin@0.4.0 yet"));
     assert!(entry(Suggestion::NotFromRegistry).contains("rebuild it against moonlit-pdk for moonlit:plugin@0.4.0"));
     assert_eq!(entry(Suggestion::RegistryUnavailable).lines().count(), 2);
+    let no_client = entry(Suggestion::NoRegistryClient {
+      text: "no authorities\ncheck certificates".to_string(),
+    });
+    assert!(
+      no_client.contains("  no version to suggest: no authorities\\x0acheck certificates\n"),
+      "{no_client}"
+    );
     let denied = entry(Suggestion::RegistryDenied {
       host: "public.ecr.aws".to_string(),
       status: 401,

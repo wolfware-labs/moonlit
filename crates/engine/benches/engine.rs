@@ -6,13 +6,14 @@ use std::time::Duration;
 use criterion::{BatchSize, Criterion, SamplingMode, criterion_group, criterion_main};
 use moonlit_engine::engine::config::EngineSettings;
 use moonlit_engine::engine::{CallLimits, Engine};
+use moonlit_engine::https;
 use moonlit_engine::logging::LogLevel;
 use moonlit_engine::pipeline::config::{FilesystemAccess, Permissions, parse_config};
 use moonlit_engine::pipeline::manifest::PipelineManifest;
 use moonlit_engine::pipeline::{EventReceiver, Pipeline, PipelineEvent, PipelineOptions, event_channel};
 use moonlit_engine::plugin::host::{HostEventSink, NullSink, ReleaseContext, drive_relative, load_machine_trust};
 use moonlit_engine::plugin::permissions::{DeclaredPermission, PermissionKind, uncovered_required};
-use moonlit_engine::plugin::publish::{PluginArtifact, PluginArtifactMetadata};
+use moonlit_engine::plugin::publish::{PluginArtifact, PluginArtifactMetadata, new_push_client};
 use moonlit_engine::plugin::world::{PLUGIN_WORLD, check, supports};
 use moonlit_engine::plugin::{Plugin, PluginInstance, PluginInstanceConfig};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -405,6 +406,18 @@ fn load_machine_certificates(c: &mut Criterion) {
   });
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error("builder error")]
+struct BuildError(#[source] std::io::Error);
+
+/// The message of a command that could not build its HTTP client, from an error nested as reqwest nests it.
+fn explain_missing_certificates(c: &mut Criterion) {
+  let error = BuildError(std::io::Error::other("No CA certificates were loaded from the system"));
+  let explain = || https::unavailable(black_box(&error));
+  assert!(explain().contains("No CA certificates"));
+  c.bench_function("explain_missing_certificates", |b| b.iter(explain));
+}
+
 fn declaration(kind: PermissionKind, values: &[&str], optional: bool) -> DeclaredPermission {
   DeclaredPermission {
     kind,
@@ -469,6 +482,14 @@ fn drive_relative_hits() -> usize {
       usize::from(drive_relative(black_box(program), true)) + usize::from(drive_relative(black_box(program), false))
     })
     .sum()
+}
+
+/// Builds the client of `moonlit plugin publish`. Reads the certificates of the machine it runs on, so compare its
+/// results only on one machine.
+fn build_push_client(c: &mut Criterion) {
+  c.bench_function("build_push_client", |b| {
+    b.iter(|| new_push_client().unwrap_or_else(|e| panic!("push client: {e}")));
+  });
 }
 
 fn exec_program_checks(c: &mut Criterion) {
@@ -676,9 +697,11 @@ criterion_group!(
   plugin_http_get,
   pdk_http_post,
   load_machine_certificates,
+  explain_missing_certificates,
   check_grants,
   check_plugin_contract,
   assemble_plugin_artifact,
+  build_push_client,
   exec_program_checks,
   deliver_log_lines,
   load_pipeline,

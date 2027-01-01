@@ -7,6 +7,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
+use crate::https;
 use crate::redirect;
 use crate::scheme::strip_scheme;
 
@@ -27,7 +28,8 @@ pub enum RegistryError {
   /// The server answered with a non-success status.
   #[error("registry request failed: {0}")]
   Http(String),
-  /// The request could not reach the server or the connection broke before the answer was complete, including timeouts.
+  /// The request could not reach the server or the connection broke before the answer was complete, including timeouts,
+  /// or this machine cannot verify HTTPS servers, so nothing was sent.
   #[error("registry request failed: {0}")]
   Unreachable(String),
   /// The server answered with a GraphQL error; holds the first message.
@@ -76,7 +78,7 @@ fn insecure_redirect(previous: &[reqwest::Url], next: &reqwest::Url) -> bool {
   plain_http_to_remote(next) || redirect::leaves_https(previous, next)
 }
 
-fn http_client(timeout: Duration) -> reqwest::Client {
+fn http_client(timeout: Duration) -> Result<reqwest::Client, RegistryError> {
   let policy = reqwest::redirect::Policy::custom(|attempt| {
     if insecure_redirect(attempt.previous(), attempt.url()) {
       let refused = RegistryError::Insecure(attempt.url().to_string());
@@ -92,7 +94,7 @@ fn http_client(timeout: Duration) -> reqwest::Client {
     .timeout(timeout)
     .redirect(policy)
     .build()
-    .expect("the reqwest client builds with static timeouts and the default TLS backend")
+    .map_err(|e| RegistryError::Unreachable(https::unavailable(&e)))
 }
 
 /// Which versions an upgrade or install may pick.
@@ -188,7 +190,8 @@ struct PackageVersions {
 
 impl RegistryClient {
   /// Builds a client for a registry host, or for an `http(s)://` URL; `/graphql` is appended unless already present.
-  /// Fails with [`RegistryError::Insecure`] for an `http://` URL whose host is not loopback.
+  /// Fails with [`RegistryError::Insecure`] for an `http://` URL whose host is not loopback, and with
+  /// [`RegistryError::Unreachable`] when this machine cannot verify HTTPS servers.
   pub fn for_host(host: &str) -> Result<Self, RegistryError> {
     if strip_scheme(host, "http://").is_some() || strip_scheme(host, "https://").is_some() {
       let trimmed = host.trim_end_matches('/');
@@ -205,7 +208,8 @@ impl RegistryClient {
   }
 
   /// Builds a client that posts to `url` exactly as given.
-  /// Fails with [`RegistryError::Insecure`] for an `http://` URL whose host is not loopback.
+  /// Fails with [`RegistryError::Insecure`] for an `http://` URL whose host is not loopback, and with
+  /// [`RegistryError::Unreachable`] when this machine cannot verify HTTPS servers.
   pub fn with_base_url(url: &str) -> Result<Self, RegistryError> {
     if strip_scheme(url, "http://").is_some()
       && reqwest::Url::parse(url)
@@ -216,17 +220,17 @@ impl RegistryClient {
     }
     Ok(Self {
       url: url.to_string(),
-      http: http_client(REGISTRY_TIMEOUT),
+      http: http_client(REGISTRY_TIMEOUT)?,
     })
   }
 
   /// Replaces the connect and request timeouts, [`REGISTRY_TIMEOUT`] each by default.
-  #[must_use]
-  pub fn with_timeout(self, timeout: Duration) -> Self {
-    Self {
+  /// Fails with [`RegistryError::Unreachable`] when this machine cannot verify HTTPS servers.
+  pub fn with_timeout(self, timeout: Duration) -> Result<Self, RegistryError> {
+    Ok(Self {
       url: self.url,
-      http: http_client(timeout),
-    }
+      http: http_client(timeout)?,
+    })
   }
 
   /// The GraphQL endpoint this client posts to.

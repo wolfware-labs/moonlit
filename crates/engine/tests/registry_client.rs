@@ -374,7 +374,7 @@ async fn a_registry_that_does_not_answer_in_time_is_unreachable() {
     .respond_with(ResponseTemplate::new(200).set_delay(std::time::Duration::from_secs(5)))
     .mount(&server)
     .await;
-  let client = client(&server).with_timeout(std::time::Duration::from_millis(200));
+  let client = client(&server).with_timeout(std::time::Duration::from_millis(200)).unwrap();
 
   let err = client.search("x", 5).await.unwrap_err();
 

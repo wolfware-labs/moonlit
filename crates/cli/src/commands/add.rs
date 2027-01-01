@@ -4,7 +4,7 @@ use moonlit_engine::registry::{RegistryClient, VerificationStatus, VersionDetail
 use moonlit_engine::scheme::strip_scheme;
 
 use crate::cli::{AddArgs, DEFAULT_REGISTRY_HOST, OutputMode};
-use crate::commands::common::{display_path, fail, prompt_failed, read_release, write_release};
+use crate::commands::common::{display_path, fail, prompt_failed, read_release, registry_client, write_release};
 use crate::consent::{self, Answer, ConsentView};
 use crate::display::display_safe;
 use crate::plugin_probe::probe;
@@ -88,7 +88,7 @@ async fn resolve_target(spec: PluginSpec, registry: Option<&str>) -> Result<Targ
     }),
     PluginSpec::Registry { org, name, version } => {
       let registry = registry.unwrap_or(DEFAULT_REGISTRY_HOST);
-      let client = RegistryClient::for_host(registry).or_else(|e| fail(&e.to_string(), 2))?;
+      let client = registry_client(registry)?;
       let detail = registry_version(&client, &org, &name, version.as_deref())
         .await
         .or_else(|message| fail(&message, 3))?;

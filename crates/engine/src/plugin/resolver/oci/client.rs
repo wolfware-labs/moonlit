@@ -1,3 +1,4 @@
+use crate::https;
 use crate::plugin::resolver::oci::error_class::{ErrorClass, error_class, failure_cause, registry_error_message};
 use crate::plugin::resolver::{CONNECT_TIMEOUT, READ_TIMEOUT, ResolveError};
 use oci_client::client::{ClientConfig, ClientProtocol};
@@ -11,8 +12,7 @@ use std::time::Duration;
 pub struct OciClient(Client);
 
 impl OciClient {
-  #[must_use]
-  pub fn for_registry(registry: &str) -> Self {
+  pub fn for_registry(registry: &str) -> Result<Self, ResolveError> {
     if crate::registry::is_loopback(registry) {
       Self::with_plain_http_for(registry)
     } else {
@@ -20,8 +20,7 @@ impl OciClient {
     }
   }
 
-  #[must_use]
-  pub fn with_plain_http_for(registry: &str) -> Self {
+  pub fn with_plain_http_for(registry: &str) -> Result<Self, ResolveError> {
     Self::with_config(
       ClientProtocol::HttpsExcept(vec![registry.to_string()]),
       CONNECT_TIMEOUT,
@@ -29,17 +28,15 @@ impl OciClient {
     )
   }
 
-  #[must_use]
   #[cfg(test)]
-  pub fn with_plain_http_and_timeouts(registry: &str, connect: Duration, read: Duration) -> Self {
+  pub fn with_plain_http_and_timeouts(registry: &str, connect: Duration, read: Duration) -> Result<Self, ResolveError> {
     Self::with_config(ClientProtocol::HttpsExcept(vec![registry.to_string()]), connect, read)
   }
 
-  fn with_config(protocol: ClientProtocol, connect: Duration, read: Duration) -> Self {
-    Self(
-      Client::try_from(client_config(protocol, connect, read))
-        .expect("the OCI client builds with static timeouts and the default TLS backend"),
-    )
+  fn with_config(protocol: ClientProtocol, connect: Duration, read: Duration) -> Result<Self, ResolveError> {
+    Client::try_from(client_config(protocol, connect, read))
+      .map(Self)
+      .map_err(|e| ResolveError::Network(https::unavailable(&e)))
   }
 }
 
@@ -122,7 +119,7 @@ mod tests {
     };
     for reply in [b"".as_slice(), CUT_REPLY] {
       let host = closing_server(reply).await.to_string();
-      let client = OciClient::with_plain_http_for(&host);
+      let client = OciClient::with_plain_http_for(&host).unwrap();
       let reference = format!("{host}/w/plugin:1.0.0").parse().unwrap();
       let manifest = client
         .pull_image_manifest(&reference, &RegistryAuth::Anonymous)

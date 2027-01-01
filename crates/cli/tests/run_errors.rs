@@ -91,14 +91,6 @@ fn oci_release_tagged(dir: &Path, server: &MockServer, tag: &str) {
   std::fs::write(dir.join("release.yml"), yaml).unwrap();
 }
 
-fn unwrapped_stderr(output: &std::process::Output) -> String {
-  String::from_utf8_lossy(&output.stderr)
-    .split_whitespace()
-    .filter(|word| *word != "│")
-    .collect::<Vec<_>>()
-    .join(" ")
-}
-
 fn write_release(path: &Path) {
   let yaml = format!(
     "name: demo\nplugins:\n  - name: tp\n    url: {}\n    permissions:\n      network: [api.example.com]\nstages:\n  build:\n    - name: s1\n      run: tp.log-and-output\n  other:\n    - name: s2\n      run: tp.log-and-output\n",
@@ -147,7 +139,7 @@ fn pretty_run_succeeds_without_a_terminal() {
 fn run_without_a_pipeline_file_names_the_defaults() {
   let dir = tempfile::tempdir().unwrap();
   let assert = moonlit_in(dir.path()).args(["run", "--output", "plain"]).assert().code(2);
-  let stderr = unwrapped_stderr(assert.get_output());
+  let stderr = isolated::unwrapped_stderr(assert.get_output());
   assert!(stderr.contains("No pipeline file found"), "{stderr}");
   assert!(stderr.contains("(looked for release.yml, release.yaml)"), "{stderr}");
 }
@@ -159,7 +151,7 @@ fn run_with_a_missing_file_reports_it() {
     .args(["run", "--output", "plain", "-f", "missing.yml"])
     .assert()
     .code(2);
-  let stderr = unwrapped_stderr(assert.get_output());
+  let stderr = isolated::unwrapped_stderr(assert.get_output());
   assert!(stderr.contains("missing.yml' does not exist."), "{stderr}");
 }
 

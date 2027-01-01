@@ -291,7 +291,8 @@ fn search_refuses_plain_http_to_a_remote_registry() {
     .assert()
     .code(2)
     .stderr(contains("http://registry.invalid"))
-    .stderr(contains("https://"));
+    .stderr(contains("refusing to send registry requests over plain HTTP"))
+    .stderr(contains("use https://"));
 }
 
 #[tokio::test(flavor = "multi_thread")]
