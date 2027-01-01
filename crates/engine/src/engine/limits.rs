@@ -27,8 +27,8 @@ impl Default for CallLimits {
 impl CallLimits {
   /// Runs `call` until it ends or reaches a limit. A plugin yields at every tick of the engine, so the limit is checked
   /// however long it computes.
-  pub(crate) async fn run<T>(self, call: impl Future<Output = wasmtime::Result<T>>) -> wasmtime::Result<T> {
-    self.run_on(thread_cpu_time, call).await
+  pub(crate) fn run<T>(self, call: impl Future<Output = wasmtime::Result<T>>) -> impl Future<Output = wasmtime::Result<T>> {
+    self.run_on(thread_cpu_time, call)
   }
 
   /// The next poll may run on another thread, whose clock shows another time. So only the difference within a poll counts.
