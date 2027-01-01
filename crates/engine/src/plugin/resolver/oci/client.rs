@@ -102,16 +102,15 @@ impl OciClient {
       return ResolveError::Auth(msg);
     }
     match err {
-      OciDistributionError::ServerError { code: 404, .. } | OciDistributionError::ImageManifestNotFoundError(_) => {
-        ResolveError::NotFound(msg)
-      }
-      OciDistributionError::RegistryError { code, envelope, .. }
-        if envelope.errors.iter().any(|e| match e.code {
-          OciErrorCode::ManifestUnknown | OciErrorCode::BlobUnknown | OciErrorCode::NameUnknown | OciErrorCode::NotFound => {
-            true
-          }
-          OciErrorCode::Other(_) => *code == 404,
-          _ => false,
+      OciDistributionError::ServerError { code: 404, .. }
+      | OciDistributionError::RegistryError { code: 404, .. }
+      | OciDistributionError::ImageManifestNotFoundError(_) => ResolveError::NotFound(msg),
+      OciDistributionError::RegistryError { envelope, .. }
+        if envelope.errors.iter().any(|e| {
+          matches!(
+            e.code,
+            OciErrorCode::ManifestUnknown | OciErrorCode::BlobUnknown | OciErrorCode::NameUnknown | OciErrorCode::NotFound
+          )
         }) =>
       {
         ResolveError::NotFound(msg)

@@ -233,7 +233,9 @@ mod tests {
       .insert_header("Docker-Content-Digest", manifest_digest.as_str())
       .set_body_bytes(manifest);
 
-    let layer_body = if artifact.corrupt_layer {
+    let layer_body = if artifact.layer_status != 200 {
+      br#"{"errors":[]}"#.to_vec()
+    } else if artifact.corrupt_layer {
       b"\0asm-tampered".to_vec()
     } else {
       WASM.to_vec()
@@ -693,23 +695,50 @@ mod tests {
   }
 
   #[tokio::test]
+  async fn a_403_is_an_auth_error_whatever_its_error_code() {
+    for body in [
+      r#"{"errors":[{"code":"BLOB_UNKNOWN","message":"blob unknown"}]}"#,
+      r#"{"errors":[{"code":"TOOMANYREQUESTS","message":"slow down"}]}"#,
+      r#"{"errors":[]}"#,
+    ] {
+      let err = failing_resolve(403, body).await;
+      assert!(matches!(err, ResolveError::Auth(_)), "{body}: {err:?}");
+    }
+  }
+
+  #[tokio::test]
   async fn a_plain_404_is_not_found() {
     let err = failing_resolve(404, "gone").await;
     assert!(matches!(err, ResolveError::NotFound(_)), "{err:?}");
   }
 
   #[tokio::test]
+  async fn a_404_is_not_found_whatever_its_error_code() {
+    for body in [
+      r#"{"errors":[{"code":"UNSUPPORTED","message":"unsupported"}]}"#,
+      r#"{"errors":[]}"#,
+    ] {
+      let err = failing_resolve(404, body).await;
+      assert!(matches!(err, ResolveError::NotFound(_)), "{body}: {err:?}");
+    }
+  }
+
+  #[tokio::test]
   async fn a_manifest_unknown_envelope_is_not_found() {
     let body = r#"{"errors":[{"code":"MANIFEST_UNKNOWN","message":"manifest unknown"}]}"#;
-    let err = failing_resolve(404, body).await;
+    let err = failing_resolve(400, body).await;
     assert!(matches!(err, ResolveError::NotFound(_)), "{err:?}");
   }
 
   #[tokio::test]
   async fn a_denied_envelope_is_an_auth_error() {
-    let body = r#"{"errors":[{"code":"DENIED","message":"requested access to the resource is denied"}]}"#;
-    let err = failing_resolve(403, body).await;
-    assert!(matches!(err, ResolveError::Auth(_)), "{err:?}");
+    for body in [
+      r#"{"errors":[{"code":"DENIED","message":"requested access to the resource is denied"}]}"#,
+      r#"{"errors":[{"code":"UNAUTHORIZED","message":"authentication required"}]}"#,
+    ] {
+      let err = failing_resolve(400, body).await;
+      assert!(matches!(err, ResolveError::Auth(_)), "{body}: {err:?}");
+    }
   }
 
   #[tokio::test]

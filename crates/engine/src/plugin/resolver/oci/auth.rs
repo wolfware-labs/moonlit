@@ -85,12 +85,12 @@ pub(crate) fn is_auth_failure(err: &OciDistributionError) -> bool {
     OciDistributionError::UnauthorizedError { .. }
     | OciDistributionError::AuthenticationFailure { .. }
     | OciDistributionError::UntrustedTokenRealm { .. }
-    | OciDistributionError::ServerError { code: 401 | 403, .. } => true,
-    OciDistributionError::RegistryError { code, envelope, .. } => envelope.errors.iter().any(|e| match e.code {
-      OciErrorCode::Unauthorized | OciErrorCode::Denied => true,
-      OciErrorCode::Other(_) => *code == 403,
-      _ => false,
-    }),
+    | OciDistributionError::ServerError { code: 401 | 403, .. }
+    | OciDistributionError::RegistryError { code: 401 | 403, .. } => true,
+    OciDistributionError::RegistryError { envelope, .. } => envelope
+      .errors
+      .iter()
+      .any(|e| matches!(e.code, OciErrorCode::Unauthorized | OciErrorCode::Denied)),
     _ => false,
   }
 }
