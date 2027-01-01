@@ -152,8 +152,8 @@ fn block(plugin: &IncompatiblePlugin, suggestion: &Suggestion) -> String {
   lines.iter().map(|line| display_safe(line)).collect::<Vec<_>>().join("\n") + "\n"
 }
 
-/// Additional advice for an incompatible plugin. Returns `None` when the mismatch already explains what to do,
-/// the client could not be built or the registry was unavailable.
+/// Additional advice for an incompatible plugin. Returns `None` when the mismatch already explains what to do
+/// or the registry was unavailable.
 #[must_use]
 pub fn hint(suggestion: &Suggestion, plugin: &IncompatiblePlugin) -> Option<String> {
   let engine = &plugin.engine_world;
@@ -169,7 +169,8 @@ pub fn hint(suggestion: &Suggestion, plugin: &IncompatiblePlugin) -> Option<Stri
       "registry at {host} answered {status} on /graphql, no version to suggest"
     )),
     Suggestion::RegistryError { text } => Some(format!("the registry answered with an error: {text}")),
-    Suggestion::NoRegistryClient { .. } | Suggestion::RegistryUnavailable => None,
+    Suggestion::NoRegistryClient { text } => Some(format!("no version to suggest: {text}")),
+    Suggestion::RegistryUnavailable => None,
   }
 }
 
@@ -249,9 +250,12 @@ mod tests {
     assert!(entry(Suggestion::NotFromRegistry).contains("rebuild it against moonlit-pdk for moonlit:plugin@0.4.0"));
     assert_eq!(entry(Suggestion::RegistryUnavailable).lines().count(), 2);
     let no_client = entry(Suggestion::NoRegistryClient {
-      text: "no authorities".to_string(),
+      text: "no authorities\ncheck certificates".to_string(),
     });
-    assert_eq!(no_client.lines().count(), 2, "{no_client}");
+    assert!(
+      no_client.contains("  no version to suggest: no authorities\\x0acheck certificates\n"),
+      "{no_client}"
+    );
     let denied = entry(Suggestion::RegistryDenied {
       host: "public.ecr.aws".to_string(),
       status: 401,

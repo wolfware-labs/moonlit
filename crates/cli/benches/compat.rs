@@ -19,7 +19,10 @@ fn suggest_for_three_plugins(c: &mut Criterion) {
       .await;
     server
   });
-  let plugins: Vec<IncompatiblePlugin> = ["a", "b", "c"].iter().map(|name| incompatible(&server, name)).collect();
+  let plugins: Vec<IncompatiblePlugin> = ["a", "b", "c"]
+    .iter()
+    .map(|name| incompatible(server.address(), name))
+    .collect();
   let answers = runtime.block_on(suggestions(&plugins, false));
   assert!(answers.len() == 3 && answers.iter().all(|(_, answer)| *answer == Suggestion::NoneCompatible));
 
@@ -51,7 +54,7 @@ fn suggest_an_older_version(c: &mut Criterion) {
     }
     server
   });
-  let plugins = [incompatible(&server, "a")];
+  let plugins = [incompatible(server.address(), "a")];
   let answers = runtime.block_on(suggestions(&plugins, false));
   assert!(matches!(&answers[0].1, Suggestion::Version { version, major: false, .. } if version == "1.1.0"));
 
@@ -69,10 +72,10 @@ async fn mount(server: &MockServer, marker: &str, data: serde_json::Value) {
     .await;
 }
 
-fn incompatible(server: &MockServer, name: &str) -> IncompatiblePlugin {
+fn incompatible(host: impl std::fmt::Display, name: &str) -> IncompatiblePlugin {
   IncompatiblePlugin {
     name: name.to_string(),
-    url: format!("oci://{}/acme/{name}:1.0.0", server.address()),
+    url: format!("oci://{host}/acme/{name}:1.0.0"),
     plugin_world: Some("moonlit:plugin@0.3.0".to_string()),
     engine_world: PLUGIN_WORLD.to_string(),
   }
@@ -104,5 +107,28 @@ fn render_contract(c: &mut Criterion) {
   }
 }
 
-criterion_group!(benches, suggest_for_three_plugins, suggest_an_older_version, render_contract);
+fn render_no_registry_client(c: &mut Criterion) {
+  let cause = std::io::Error::other("No CA certificates were loaded from the system");
+  let text = moonlit_engine::https::unavailable(&cause);
+  let entries = [(
+    incompatible("registry.example.com", "p"),
+    Suggestion::NoRegistryClient { text },
+  )];
+  let render_one = || render(black_box(&entries));
+  let output = render_one();
+  assert!(
+    output.contains("ca-certificates") && output.contains("SSL_CERT_FILE"),
+    "{output}"
+  );
+
+  c.bench_function("render/no_registry_client", |b| b.iter(render_one));
+}
+
+criterion_group!(
+  benches,
+  suggest_for_three_plugins,
+  suggest_an_older_version,
+  render_contract,
+  render_no_registry_client
+);
 criterion_main!(benches);

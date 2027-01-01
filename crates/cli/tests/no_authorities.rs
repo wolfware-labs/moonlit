@@ -146,16 +146,21 @@ async fn a_run_still_names_an_incompatible_plugin() {
   let dir = tempfile::tempdir().unwrap();
   let release = dir.path().join("release.yml");
   let _server = serve_incompatible_plugin(&release).await;
-  // The first run fills the cache, so the second one needs a client only to look up a version to suggest.
-  for mut moonlit in [isolated::moonlit(), moonlit()] {
-    moonlit
+  let run = |mut command: isolated::Moonlit| {
+    command
       .env("MOONLIT_CACHE_DIR", dir.path().join("cache"))
       .args(["run", "--output", "plain", "-f"])
       .arg(&release)
       .assert()
       .code(3)
-      .stderr(contains("built for moonlit:plugin@0.3.0"));
-  }
+      .stderr(contains("built for moonlit:plugin@0.3.0"))
+  };
+  // The first run fills the cache, so the second one needs a client only to look up a version to suggest.
+  run(isolated::moonlit());
+  let checked = run(moonlit());
+  let stderr = String::from_utf8_lossy(&checked.get_output().stderr);
+  assert_explanation(&stderr);
+  assert!(stderr.contains("ca-certificates"), "{stderr}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
