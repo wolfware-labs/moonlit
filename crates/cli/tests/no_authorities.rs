@@ -11,7 +11,6 @@ mod oci_mock;
 use std::path::Path;
 
 use assert_cmd::assert::Assert;
-use predicates::prelude::PredicateBooleanExt;
 use predicates::str::contains;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -27,11 +26,14 @@ fn moonlit() -> isolated::Moonlit {
 }
 
 fn assert_explained(assert: Assert, code: i32) {
-  assert.code(code).stderr(
-    contains("cannot verify HTTPS servers on this machine")
-      .and(contains("No CA certificates were loaded from the system"))
-      .and(contains("SSL_CERT_FILE")),
-  );
+  let checked = assert.code(code);
+  assert_explanation(&String::from_utf8_lossy(&checked.get_output().stderr));
+}
+
+fn assert_explanation(text: &str) {
+  assert!(text.contains("cannot verify HTTPS servers on this machine"), "{text}");
+  assert!(text.contains("No CA certificates were loaded from the system"), "{text}");
+  assert!(text.contains("SSL_CERT_FILE"), "{text}");
 }
 
 #[test]
@@ -114,18 +116,23 @@ fn updating_says_why_it_fails() {
   assert_explained(moonlit().arg("update").arg("-f").arg(&release).assert(), 3);
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_run_still_names_an_incompatible_plugin() {
+async fn serve_incompatible_plugin(release: &Path) -> MockServer {
   let wasm = fixtures::fixture_bytes("test_plugin_v0_3.wasm");
   let server = MockServer::start().await;
   oci_mock::serve_plugin(&server, "acme/old", "1.0.0", &wasm, "moonlit:plugin@0.3.0").await;
-  let dir = tempfile::tempdir().unwrap();
-  let release = dir.path().join("release.yml");
   let yaml = format!(
     "name: demo\nplugins:\n  - name: old\n    url: oci://{}/acme/old:1.0.0\nstages:\n  build:\n    - run: old.go\n",
     server.address()
   );
-  std::fs::write(&release, yaml).unwrap();
+  std::fs::write(release, yaml).unwrap();
+  server
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_still_names_an_incompatible_plugin() {
+  let dir = tempfile::tempdir().unwrap();
+  let release = dir.path().join("release.yml");
+  let _server = serve_incompatible_plugin(&release).await;
   // The first run fills the cache, so the second one needs a client only to look up a version to suggest.
   for mut moonlit in [isolated::moonlit(), moonlit()] {
     moonlit
@@ -136,6 +143,26 @@ async fn a_run_still_names_an_incompatible_plugin() {
       .code(3)
       .stderr(contains("built for moonlit:plugin@0.3.0"));
   }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn doctor_says_why_it_cannot_look_up_a_version() {
+  let dir = tempfile::tempdir().unwrap();
+  let release = dir.path().join("release.yml");
+  let _server = serve_incompatible_plugin(&release).await;
+  let doctor = |mut command: isolated::Moonlit| {
+    command
+      .env("MOONLIT_CACHE_DIR", dir.path().join("cache"))
+      .args(["doctor", "-f"])
+      .arg(&release)
+      .assert()
+  };
+  doctor(isolated::moonlit()).code(1);
+  let checked = doctor(moonlit())
+    .code(3)
+    .stdout(contains("built for moonlit:plugin@0.3.0"))
+    .stderr(contains("cannot reach the registry; nothing was changed"));
+  assert_explanation(&String::from_utf8_lossy(&checked.get_output().stdout));
 }
 
 #[test]

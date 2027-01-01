@@ -188,14 +188,15 @@ async fn moved(name: &str, url: &str, found: Option<String>, granted: &Permissio
     .await
     .pop()
     .ok_or_else(registry_down)?;
-  let (version, status) = match &suggestion {
+  let (version, status) = match suggestion {
     Suggestion::Version {
       version,
       major: crosses,
       status,
-    } if major || !crosses => (version.clone(), *status),
+    } if major || !crosses => (version, status),
+    Suggestion::NoRegistryClient { text } => return Err(Unfixed::RegistryDown(text)),
     Suggestion::RegistryUnavailable => return Err(registry_down()),
-    other => return Err(compat::hint(other, &plugin).map_or(Unfixed::MismatchOnly, Unfixed::Problem)),
+    other => return Err(compat::hint(&other, &plugin).map_or(Unfixed::MismatchOnly, Unfixed::Problem)),
   };
   let reference = registry_ref(url).ok_or_else(|| Unfixed::Problem("does not come from a registry".to_string()))?;
   let target = reference.with_tag(&version);
