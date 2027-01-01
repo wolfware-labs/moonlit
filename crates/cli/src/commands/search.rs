@@ -4,7 +4,7 @@ use moonlit_engine::plugin::world::supports;
 use moonlit_engine::registry::{MiddlewareSummary, PackageHit, RegistryClient, RegistryError, VerificationStatus};
 
 use crate::cli::{DEFAULT_REGISTRY_HOST, OutputMode, SearchArgs};
-use crate::commands::common::fail;
+use crate::commands::common::{fail, registry_client};
 use crate::display::{badge, display_safe, status_key};
 use crate::render::resolve_mode;
 
@@ -34,7 +34,7 @@ pub async fn run(output: Option<OutputMode>, args: SearchArgs) -> i32 {
 
 async fn search(output: Option<OutputMode>, args: &SearchArgs) -> Result<i32, i32> {
   let registry = args.registry.as_deref().unwrap_or(DEFAULT_REGISTRY_HOST);
-  let client = RegistryClient::for_host(registry).or_else(|e| fail(&e.to_string(), 2))?;
+  let client = registry_client(registry)?;
   let cards = fetch(&client, args).await.or_else(|e| fail(&e.to_string(), 3))?;
   match resolve_mode(output) {
     OutputMode::Json => print_json(&cards),

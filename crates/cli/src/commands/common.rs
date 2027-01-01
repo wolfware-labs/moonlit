@@ -1,5 +1,7 @@
 use std::path::{Path, PathBuf};
 
+use moonlit_engine::registry::{RegistryClient, RegistryError};
+
 use crate::display::display_safe;
 use crate::manifest::resolve_manifest_path;
 
@@ -9,6 +11,15 @@ pub(crate) const PERMISSION_REFUSAL: &str =
 pub(crate) fn fail<T>(message: &str, code: i32) -> Result<T, i32> {
   eprintln!("error: {}", display_safe(message));
   Err(code)
+}
+
+/// The client for the registry named on the command line. A URL it refuses is a usage error (2); anything else is a
+/// registry that cannot be asked (3).
+pub(crate) fn registry_client(host: &str) -> Result<RegistryClient, i32> {
+  RegistryClient::for_host(host).or_else(|e| {
+    let code = if matches!(e, RegistryError::Insecure(_)) { 2 } else { 3 };
+    fail(&e.to_string(), code)
+  })
 }
 
 /// Finds the release file named on the command line, or the default one, and reads it.

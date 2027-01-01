@@ -85,3 +85,55 @@ fn publishing_says_why_it_fails() {
     .assert();
   assert_explained(assert, 3);
 }
+
+#[test]
+fn a_registry_search_says_why_it_fails() {
+  assert_explained(moonlit().args(["search", "git", "--registry", UNUSED]).assert(), 3);
+}
+
+#[test]
+fn adding_from_a_registry_says_why_it_fails() {
+  let dir = tempfile::tempdir().unwrap();
+  let release = dir.path().join("release.yml");
+  std::fs::write(&release, "name: demo\n").unwrap();
+  let assert = moonlit()
+    .args(["add", "acme/plugin", "--yes", "--registry", UNUSED, "-f"])
+    .arg(&release)
+    .assert();
+  assert_explained(assert, 3);
+}
+
+#[test]
+fn updating_says_why_it_fails() {
+  let dir = tempfile::tempdir().unwrap();
+  let release = dir.path().join("release.yml");
+  let yaml = format!(
+    "name: demo\nplugins:\n  - name: tp\n    url: oci://{UNUSED}/acme/plugin:1.0.0\nstages:\n  build:\n    - run: tp.go\n"
+  );
+  std::fs::write(&release, yaml).unwrap();
+  assert_explained(moonlit().arg("update").arg("-f").arg(&release).assert(), 3);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_still_names_an_incompatible_plugin() {
+  let wasm = fixtures::fixture_bytes("test_plugin_v0_3.wasm");
+  let server = MockServer::start().await;
+  oci_mock::serve_plugin(&server, "acme/old", "1.0.0", &wasm, "moonlit:plugin@0.3.0").await;
+  let dir = tempfile::tempdir().unwrap();
+  let release = dir.path().join("release.yml");
+  let yaml = format!(
+    "name: demo\nplugins:\n  - name: old\n    url: oci://{}/acme/old:1.0.0\nstages:\n  build:\n    - run: old.go\n",
+    server.address()
+  );
+  std::fs::write(&release, yaml).unwrap();
+  // The first run fills the cache, so the second one needs a client only to look up a version to suggest.
+  for mut moonlit in [isolated::moonlit(), moonlit()] {
+    moonlit
+      .env("MOONLIT_CACHE_DIR", dir.path().join("cache"))
+      .args(["run", "--output", "plain", "-f"])
+      .arg(&release)
+      .assert()
+      .code(3)
+      .stderr(contains("built for moonlit:plugin@0.3.0"));
+  }
+}
