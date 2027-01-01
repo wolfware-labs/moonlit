@@ -27,7 +27,7 @@ fn moonlit() -> isolated::Moonlit {
 
 fn assert_explained(assert: Assert, code: i32) {
   let checked = assert.code(code);
-  assert_explanation(&String::from_utf8_lossy(&checked.get_output().stderr));
+  assert_explanation(&isolated::unwrapped_stderr(checked.get_output()));
 }
 
 fn assert_explanation(text: &str) {
@@ -105,15 +105,28 @@ fn adding_from_a_registry_says_why_it_fails() {
   assert_explained(assert, 3);
 }
 
+fn write_release_with_uncached_plugin(release: &Path) {
+  let yaml = format!(
+    "name: demo\nplugins:\n  - name: tp\n    url: oci://{UNUSED}/acme/plugin:1.0.0\nstages:\n  build:\n    - run: tp.go\n"
+  );
+  std::fs::write(release, yaml).unwrap();
+}
+
 #[test]
 fn updating_says_why_it_fails() {
   let dir = tempfile::tempdir().unwrap();
   let release = dir.path().join("release.yml");
-  let yaml = format!(
-    "name: demo\nplugins:\n  - name: tp\n    url: oci://{UNUSED}/acme/plugin:1.0.0\nstages:\n  build:\n    - run: tp.go\n"
-  );
-  std::fs::write(&release, yaml).unwrap();
+  write_release_with_uncached_plugin(&release);
   assert_explained(moonlit().arg("update").arg("-f").arg(&release).assert(), 3);
+}
+
+#[test]
+fn a_run_says_why_a_plugin_download_fails() {
+  let dir = tempfile::tempdir().unwrap();
+  let release = dir.path().join("release.yml");
+  write_release_with_uncached_plugin(&release);
+  let assert = moonlit().args(["run", "--output", "plain", "-f"]).arg(&release).assert();
+  assert_explained(assert, 3);
 }
 
 async fn serve_incompatible_plugin(release: &Path) -> MockServer {

@@ -291,7 +291,7 @@ fn search_refuses_plain_http_to_a_remote_registry() {
     .assert()
     .code(2)
     .stderr(contains("http://registry.invalid"))
-    .stderr(contains("https://"));
+    .stderr(contains("refusing to send registry requests over plain HTTP"));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -327,13 +327,4 @@ async fn search_colors_badges_by_status_only_in_pretty_output() {
 
   let plain = colored("plain");
   assert!(!plain.contains('\u{1b}'), "{plain:?}");
-}
-
-#[test]
-fn a_registry_over_plain_http_is_a_usage_error() {
-  isolated::moonlit()
-    .args(["search", "git", "--registry", "http://registry.example.com"])
-    .assert()
-    .code(2)
-    .stderr(contains("refusing to send registry requests over plain HTTP"));
 }

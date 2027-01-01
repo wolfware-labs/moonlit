@@ -30,6 +30,15 @@ pub fn moonlit_process() -> (std::process::Command, TempDir) {
   (command, dirs)
 }
 
+/// Removes line wrapping and the vertical border from a plain error report.
+pub fn unwrapped_stderr(output: &std::process::Output) -> String {
+  String::from_utf8_lossy(&output.stderr)
+    .split_whitespace()
+    .filter(|word| *word != "│")
+    .collect::<Vec<_>>()
+    .join(" ")
+}
+
 const LIMIT: Duration = Duration::from_secs(120);
 
 /// A spawned `moonlit` that must end within [`LIMIT`]. Dropping it kills the process.
