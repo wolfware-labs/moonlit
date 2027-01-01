@@ -15,9 +15,14 @@ pub(crate) enum ErrorClass {
 #[must_use]
 pub(crate) fn error_class(err: &OciDistributionError) -> ErrorClass {
   match err {
-    OciDistributionError::UnauthorizedError { .. }
-    | OciDistributionError::AuthenticationFailure { .. }
-    | OciDistributionError::UntrustedTokenRealm { .. } => ErrorClass::Auth,
+    OciDistributionError::UnauthorizedError { .. } | OciDistributionError::UntrustedTokenRealm { .. } => ErrorClass::Auth,
+    OciDistributionError::AuthenticationFailure { status, .. } => {
+      if matches!(status, 429 | 500..=599) {
+        ErrorClass::Registry
+      } else {
+        ErrorClass::Auth
+      }
+    }
     OciDistributionError::ServerError { code, .. } => refusal_class(*code, &[]),
     OciDistributionError::RegistryError { code, envelope, .. } => refusal_class(*code, &envelope.errors),
     OciDistributionError::ImageManifestNotFoundError(_) => ErrorClass::NotFound,
@@ -172,13 +177,20 @@ mod tests {
   }
 
   #[test]
-  fn a_token_service_that_refuses_is_an_auth_error_at_any_status() {
-    for status in 100..=599 {
-      let err = Error::AuthenticationFailure {
-        status,
-        reason: String::new(),
-      };
-      assert_eq!(error_class(&err), Auth, "{err:?}");
+  fn a_token_service_rate_limit_or_server_error_is_a_registry_error() {
+    for (statuses, expected) in [
+      (100..=428, Auth),
+      (429..=429, Registry),
+      (430..=499, Auth),
+      (500..=599, Registry),
+    ] {
+      for status in statuses {
+        let err = Error::AuthenticationFailure {
+          status,
+          reason: String::new(),
+        };
+        assert_eq!(error_class(&err), expected, "{err:?}");
+      }
     }
   }
 

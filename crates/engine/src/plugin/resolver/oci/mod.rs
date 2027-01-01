@@ -629,8 +629,15 @@ mod tests {
   }
 
   #[tokio::test]
-  async fn a_token_service_that_refuses_is_an_auth_error() {
-    for status in [400, 401, 403, 404, 429, 503] {
+  async fn a_token_service_refusal_is_classed_by_its_status() {
+    for (status, expected) in [
+      (400, ErrorClass::Auth),
+      (401, ErrorClass::Auth),
+      (403, ErrorClass::Auth),
+      (404, ErrorClass::Auth),
+      (429, ErrorClass::Registry),
+      (503, ErrorClass::Registry),
+    ] {
       let home = tempfile::tempdir().unwrap();
       let server = MockServer::start().await;
       store_token(&server, home.path());
@@ -638,7 +645,7 @@ mod tests {
       Mock::given(any()).respond_with(challenge(&server)).mount(&server).await;
 
       let err = pull_from(&server, home.path()).await.unwrap_err();
-      assert_refusal(&err, ErrorClass::Auth, status, "token");
+      assert_refusal(&err, expected, status, "token");
     }
   }
 

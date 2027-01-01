@@ -79,12 +79,16 @@ fn pull_oci_plugin(c: &mut Criterion) {
   });
 }
 
+fn token_challenge(server: &MockServer) -> ResponseTemplate {
+  let realm = format!(r#"Bearer realm="{}/v2/token",service="registry""#, server.uri());
+  ResponseTemplate::new(401).insert_header("WWW-Authenticate", realm.as_str())
+}
+
 async fn publishing_registry() -> MockServer {
   let server = MockServer::builder().disable_request_recording().start().await;
-  let realm = format!(r#"Bearer realm="{}/v2/token",service="registry""#, server.uri());
   Mock::given(method("GET"))
     .and(path("/v2/"))
-    .respond_with(ResponseTemplate::new(401).insert_header("WWW-Authenticate", realm.as_str()))
+    .respond_with(token_challenge(&server))
     .mount(&server)
     .await;
   Mock::given(method("GET"))
@@ -201,8 +205,34 @@ fn refuse_oci_publish(c: &mut Criterion) {
   group.finish();
 }
 
-async fn refusing_registry(response: ResponseTemplate) -> MockServer {
+#[derive(Clone, Copy)]
+enum Refusal {
+  Manifest(u16),
+  Token(u16),
+  ForeignSignIn,
+}
+
+async fn refusing_registry(refusal: Refusal) -> MockServer {
   let server = MockServer::builder().disable_request_recording().start().await;
+  let response = match refusal {
+    Refusal::Manifest(status) => {
+      let body = r#"{"errors":[{"code":"ARTIFACT_LOCKED","message":"artifact is locked"}]}"#;
+      ResponseTemplate::new(status).set_body_string(body)
+    }
+    Refusal::Token(status) => {
+      Mock::given(method("GET"))
+        .and(path("/v2/token"))
+        .respond_with(ResponseTemplate::new(status))
+        .expect(1..)
+        .mount(&server)
+        .await;
+      token_challenge(&server)
+    }
+    Refusal::ForeignSignIn => {
+      let challenge = r#"Bearer realm="https://auth.example.com/token",service="registry""#;
+      ResponseTemplate::new(401).insert_header("WWW-Authenticate", challenge)
+    }
+  };
   Mock::given(method("GET")).respond_with(response).mount(&server).await;
   server
 }
@@ -210,18 +240,16 @@ async fn refusing_registry(response: ResponseTemplate) -> MockServer {
 fn refuse_oci_plugin(c: &mut Criterion) {
   let rt = Runtime::new().expect("tokio runtime");
   let options = ResolveOptions::default();
-  let body = r#"{"errors":[{"code":"ARTIFACT_LOCKED","message":"artifact is locked"}]}"#;
-  let challenge = r#"Bearer realm="https://auth.example.com/token",service="registry""#;
   let mut group = c.benchmark_group("refuse_oci_plugin");
-  for (name, response) in [
-    ("forbidden", ResponseTemplate::new(403).set_body_string(body)),
-    ("missing", ResponseTemplate::new(404).set_body_string(body)),
-    (
-      "foreign_sign_in",
-      ResponseTemplate::new(401).insert_header("WWW-Authenticate", challenge),
-    ),
+  for (name, refusal) in [
+    ("forbidden", Refusal::Manifest(403)),
+    ("missing", Refusal::Manifest(404)),
+    ("foreign_sign_in", Refusal::ForeignSignIn),
+    ("token_unauthorized", Refusal::Token(401)),
+    ("token_rate_limited", Refusal::Token(429)),
+    ("token_unavailable", Refusal::Token(503)),
   ] {
-    let server = rt.block_on(refusing_registry(response));
+    let server = rt.block_on(refusing_registry(refusal));
     let source = PluginSource::Oci(format!("{}/w/plugin:1.0.0", server.address()));
     let pull = |(dir, cache): (tempfile::TempDir, Cache)| {
       let err = rt.block_on(resolve(black_box(&source), &options, &cache, None)).unwrap_err();
@@ -231,7 +259,9 @@ fn refuse_oci_plugin(c: &mut Criterion) {
     assert!(
       matches!(
         (name, &err),
-        ("missing", ResolveError::NotFound(_)) | ("forbidden" | "foreign_sign_in", ResolveError::Auth(_))
+        ("missing", ResolveError::NotFound(_))
+          | ("forbidden" | "foreign_sign_in" | "token_unauthorized", ResolveError::Auth(_))
+          | ("token_rate_limited" | "token_unavailable", ResolveError::Registry(_))
       ),
       "{name}: {err:?}"
     );
