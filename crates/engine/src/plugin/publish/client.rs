@@ -246,29 +246,28 @@ mod tests {
     server
   }
 
+  const UPLOADS: &str = "/v2/w/git/blobs/uploads/";
+  const SESSION: &str = "/v2/w/git/blobs/uploads/session";
+  const MANIFEST: &str = "/v2/w/git/manifests/2.0.0";
+
   async fn mount_uploads(server: &MockServer, authorization: Option<(&str, &str)>) {
-    let session = "/v2/w/git/blobs/uploads/session";
     for (verb, route, response) in [
-      (
-        "POST",
-        "/v2/w/git/blobs/uploads/",
-        ResponseTemplate::new(202).insert_header("Location", session),
-      ),
+      ("POST", UPLOADS, ResponseTemplate::new(202).insert_header("Location", SESSION)),
       (
         "PATCH",
-        session,
+        SESSION,
         ResponseTemplate::new(202)
-          .insert_header("Location", session)
+          .insert_header("Location", SESSION)
           .insert_header("Range", "0-8"),
       ),
       (
         "PUT",
-        session,
+        SESSION,
         ResponseTemplate::new(201).insert_header("Location", "/v2/w/git/blobs/sha256:blob"),
       ),
       (
         "PUT",
-        "/v2/w/git/manifests/2.0.0",
+        MANIFEST,
         ResponseTemplate::new(201).insert_header("Location", "/v2/w/git/manifests/sha256:feed"),
       ),
     ] {
@@ -383,26 +382,44 @@ mod tests {
     );
   }
 
-  async fn push_failing_with(status: u16) -> Result<PublishOutcome, PublishError> {
+  async fn push_failing_with(verb: &str, route: &str, status: u16, body: &str) -> PublishError {
     let server = push_registry().await;
-    Mock::given(method("POST"))
-      .respond_with(ResponseTemplate::new(status).set_body_string("nope"))
+    Mock::given(method(verb))
+      .and(path(route))
+      .respond_with(ResponseTemplate::new(status).set_body_string(body))
+      .expect(1)
       .mount(&server)
       .await;
+    mount_uploads(&server, None).await;
     let home = tempfile::tempdir().unwrap();
-    push_to(&server, home.path()).await
+    let err = push_to(&server, home.path()).await.unwrap_err();
+    server.verify().await;
+    err
   }
 
   #[tokio::test]
-  async fn oci_push_client_maps_a_401_to_an_auth_error() {
-    let result = push_failing_with(401).await;
-    assert!(matches!(result, Err(PublishError::Auth(_))), "{result:?}");
-  }
-
-  #[tokio::test]
-  async fn oci_push_client_maps_server_errors_to_network_errors() {
-    let result = push_failing_with(500).await;
-    assert!(matches!(result, Err(PublishError::Network(_))), "{result:?}");
+  async fn a_refused_upload_is_an_auth_error_only_for_a_401_or_403() {
+    let denied = r#"{"errors":[{"code":"DENIED","message":"requested access to the resource is denied"}]}"#;
+    for (verb, route) in [("POST", UPLOADS), ("PATCH", SESSION), ("PUT", SESSION), ("PUT", MANIFEST)] {
+      for (status, body, expected) in [
+        (401, "nope", "auth"),
+        (403, "nope", "auth"),
+        (403, denied, "auth"),
+        (400, denied, "network"),
+        (404, "nope", "network"),
+        (429, "nope", "network"),
+        (500, "nope", "network"),
+      ] {
+        let err = push_failing_with(verb, route, status, body).await;
+        assert!(
+          matches!(
+            (expected, &err),
+            ("auth", PublishError::Auth(_)) | ("network", PublishError::Network(_))
+          ),
+          "{verb} {route}, {status} {body}: expected {expected}, got {err:?}"
+        );
+      }
+    }
   }
 
   #[test]
