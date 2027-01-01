@@ -13,6 +13,16 @@ updates:
       interval: weekly
     cooldown:
       default-days: 14
+    groups:
+      # CodeQL's init and analyze steps must run the same release.
+      codeql:
+        patterns:
+          - "github/codeql-action/*"
+      # Uploads and downloads pass files to each other within a run.
+      artifacts:
+        patterns:
+          - "actions/upload-artifact"
+          - "actions/download-artifact"
 
   # The Dockerfile's base image is pinned by digest; this moves the digest.
   - package-ecosystem: docker
