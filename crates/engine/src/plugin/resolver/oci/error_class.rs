@@ -1,0 +1,246 @@
+use oci_client::errors::{OciDistributionError, OciError, OciErrorCode};
+
+/// What a failed request to an OCI registry means to Moonlit, for pulls and publishing alike.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ErrorClass {
+  Auth,
+  NotFound,
+  DigestMismatch,
+  Network,
+  Registry,
+}
+
+/// The one place that reads an OCI error. It has no catch-all arm, so a variant added by the library does not compile
+/// until it gets a class.
+#[must_use]
+pub(crate) fn error_class(err: &OciDistributionError) -> ErrorClass {
+  match err {
+    OciDistributionError::UnauthorizedError { .. }
+    | OciDistributionError::AuthenticationFailure { .. }
+    | OciDistributionError::UntrustedTokenRealm { .. } => ErrorClass::Auth,
+    OciDistributionError::ServerError { code, .. } => refusal_class(*code, &[]),
+    OciDistributionError::RegistryError { code, envelope, .. } => refusal_class(*code, &envelope.errors),
+    OciDistributionError::ImageManifestNotFoundError(_) => ErrorClass::NotFound,
+    OciDistributionError::DigestError(_) => ErrorClass::DigestMismatch,
+    OciDistributionError::RequestError(e) if e.is_connect() || e.is_timeout() || e.is_request() => ErrorClass::Network,
+    OciDistributionError::RequestError(_)
+    | OciDistributionError::TransportError(_)
+    | OciDistributionError::ConfigConversionError(_)
+    | OciDistributionError::DigestRequired(_)
+    | OciDistributionError::GenericError(_)
+    | OciDistributionError::HeaderValueError(_)
+    | OciDistributionError::ImageIndexParsingNoPlatformResolverError
+    | OciDistributionError::IncompatibleLayerMediaTypeError(_)
+    | OciDistributionError::IoError(_)
+    | OciDistributionError::JsonError(_)
+    | OciDistributionError::ManifestEncodingError(_)
+    | OciDistributionError::ManifestParsingError(_)
+    | OciDistributionError::PushNoDataError
+    | OciDistributionError::PushLayerNoDataError
+    | OciDistributionError::PullNoLayersError
+    | OciDistributionError::RegistryNoDigestError
+    | OciDistributionError::RegistryNoLocationError
+    | OciDistributionError::RegistryTokenDecodeError(_)
+    | OciDistributionError::SpecViolationError(_)
+    | OciDistributionError::TooManyListingPages { .. }
+    | OciDistributionError::UrlParseError(_)
+    | OciDistributionError::UnsupportedMediaTypeError(_)
+    | OciDistributionError::UnsupportedSchemaVersionError(_)
+    | OciDistributionError::VersionedParsingError(_) => ErrorClass::Registry,
+  }
+}
+
+/// The status decides. The codes only add a sign-in problem to a 404, and decide for the statuses that say nothing.
+#[must_use]
+fn refusal_class(status: u16, errors: &[OciError]) -> ErrorClass {
+  let names = |class| errors.iter().any(|e| code_class(&e.code) == class);
+  if matches!(status, 401 | 403) || names(ErrorClass::Auth) {
+    ErrorClass::Auth
+  } else if status == 404 || names(ErrorClass::NotFound) {
+    ErrorClass::NotFound
+  } else {
+    ErrorClass::Registry
+  }
+}
+
+#[must_use]
+fn code_class(code: &OciErrorCode) -> ErrorClass {
+  match code {
+    OciErrorCode::Unauthorized | OciErrorCode::Denied => ErrorClass::Auth,
+    OciErrorCode::ManifestUnknown | OciErrorCode::BlobUnknown | OciErrorCode::NameUnknown | OciErrorCode::NotFound => {
+      ErrorClass::NotFound
+    }
+    OciErrorCode::BlobUploadInvalid
+    | OciErrorCode::BlobUploadUnknown
+    | OciErrorCode::DigestInvalid
+    | OciErrorCode::ManifestBlobUnknown
+    | OciErrorCode::ManifestInvalid
+    | OciErrorCode::ManifestUnverified
+    | OciErrorCode::NameInvalid
+    | OciErrorCode::SizeInvalid
+    | OciErrorCode::TagInvalid
+    | OciErrorCode::Unsupported
+    | OciErrorCode::Toomanyrequests
+    | OciErrorCode::Other(_) => ErrorClass::Registry,
+  }
+}
+
+#[must_use]
+pub(crate) fn registry_error_message(err: &OciDistributionError) -> String {
+  match err {
+    OciDistributionError::UntrustedTokenRealm { registry } => {
+      format!("{registry} asks to sign in at an address Moonlit does not trust, so no credentials were sent there")
+    }
+    _ => err.to_string(),
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::ErrorClass::{Auth, DigestMismatch, Network, NotFound, Registry};
+  use super::error_class;
+  use crate::plugin::resolver::tests::stalling_server;
+  use oci_client::errors::{DigestError, OciDistributionError as Error, OciEnvelope, OciError, OciErrorCode as Code};
+  use reqwest::header::HeaderValue;
+  use std::time::Duration;
+
+  #[test]
+  fn a_refusal_is_classed_by_its_status_then_its_error_codes() {
+    for code in 100..=599 {
+      for (codes, on_404, otherwise) in [
+        (vec![], NotFound, Registry),
+        (vec![Code::Unauthorized], Auth, Auth),
+        (vec![Code::Denied], Auth, Auth),
+        (vec![Code::ManifestUnknown], NotFound, NotFound),
+        (vec![Code::BlobUnknown], NotFound, NotFound),
+        (vec![Code::NameUnknown], NotFound, NotFound),
+        (vec![Code::NotFound], NotFound, NotFound),
+        (vec![Code::BlobUploadInvalid], NotFound, Registry),
+        (vec![Code::BlobUploadUnknown], NotFound, Registry),
+        (vec![Code::DigestInvalid], NotFound, Registry),
+        (vec![Code::ManifestBlobUnknown], NotFound, Registry),
+        (vec![Code::ManifestInvalid], NotFound, Registry),
+        (vec![Code::ManifestUnverified], NotFound, Registry),
+        (vec![Code::NameInvalid], NotFound, Registry),
+        (vec![Code::SizeInvalid], NotFound, Registry),
+        (vec![Code::TagInvalid], NotFound, Registry),
+        (vec![Code::Unsupported], NotFound, Registry),
+        (vec![Code::Toomanyrequests], NotFound, Registry),
+        (vec![Code::Other("LOCKED".into())], NotFound, Registry),
+        (vec![Code::ManifestUnknown, Code::Denied], Auth, Auth),
+        (vec![Code::Denied, Code::ManifestUnknown], Auth, Auth),
+        (vec![Code::Unsupported, Code::BlobUnknown], NotFound, NotFound),
+      ] {
+        let expected = match code {
+          401 | 403 => Auth,
+          404 => on_404,
+          _ => otherwise,
+        };
+        let errors = codes
+          .into_iter()
+          .map(|code| OciError {
+            code,
+            message: String::new(),
+            detail: serde_json::Value::Null,
+          })
+          .collect();
+        let err = Error::RegistryError {
+          code,
+          envelope: OciEnvelope { errors },
+          url: String::new(),
+        };
+        assert_eq!(error_class(&err), expected, "{err:?}");
+      }
+    }
+  }
+
+  #[test]
+  fn a_refusal_without_an_error_list_is_classed_by_its_status() {
+    for code in 100..=599 {
+      let expected = match code {
+        401 | 403 => Auth,
+        404 => NotFound,
+        _ => Registry,
+      };
+      let err = Error::ServerError {
+        code,
+        url: String::new(),
+        message: String::new(),
+      };
+      assert_eq!(error_class(&err), expected, "{err:?}");
+    }
+  }
+
+  #[test]
+  fn a_token_service_that_refuses_is_an_auth_error_at_any_status() {
+    for status in 100..=599 {
+      let err = Error::AuthenticationFailure {
+        status,
+        reason: String::new(),
+      };
+      assert_eq!(error_class(&err), Auth, "{err:?}");
+    }
+  }
+
+  #[test]
+  fn errors_without_a_status_have_a_class_of_their_own() {
+    let header = HeaderValue::from_bytes(&[0xff]).unwrap().to_str().unwrap_err();
+    let encoding = String::from_utf8(vec![0xff]).unwrap_err().utf8_error();
+    let json = serde_json::from_str::<serde_json::Value>("{").unwrap_err();
+    for (err, expected) in [
+      (Error::UnauthorizedError { url: String::new() }, Auth),
+      (
+        Error::UntrustedTokenRealm {
+          registry: "registry.example".into(),
+        },
+        Auth,
+      ),
+      (Error::ImageManifestNotFoundError("missing".into()), NotFound),
+      (Error::DigestError(DigestError::MissingAlgorithm), DigestMismatch),
+      (Error::ConfigConversionError("invalid".into()), Registry),
+      (Error::DigestRequired("plugin".into()), Registry),
+      (Error::GenericError(None), Registry),
+      (Error::HeaderValueError(header), Registry),
+      (Error::ImageIndexParsingNoPlatformResolverError, Registry),
+      (Error::IncompatibleLayerMediaTypeError("text/plain".into()), Registry),
+      (Error::IoError(std::io::Error::other("closed")), Registry),
+      (Error::JsonError(json), Registry),
+      (Error::ManifestEncodingError(encoding), Registry),
+      (Error::ManifestParsingError("invalid".into()), Registry),
+      (Error::PushNoDataError, Registry),
+      (Error::PushLayerNoDataError, Registry),
+      (Error::PullNoLayersError, Registry),
+      (Error::RegistryNoDigestError, Registry),
+      (Error::RegistryNoLocationError, Registry),
+      (Error::RegistryTokenDecodeError("invalid".into()), Registry),
+      (Error::SpecViolationError("invalid".into()), Registry),
+      (Error::TooManyListingPages { limit: 10 }, Registry),
+      (Error::TransportError("closed".into()), Registry),
+      (Error::UrlParseError("invalid".into()), Registry),
+      (Error::UnsupportedMediaTypeError("text/plain".into()), Registry),
+      (Error::UnsupportedSchemaVersionError(3), Registry),
+      (Error::VersionedParsingError("invalid".into()), Registry),
+    ] {
+      assert_eq!(error_class(&err), expected, "{err:?}");
+    }
+  }
+
+  #[tokio::test]
+  async fn a_request_that_cannot_be_built_is_a_registry_error() {
+    let err = reqwest::Client::new().get("not a url").send().await.unwrap_err();
+    assert!(!err.is_connect() && !err.is_timeout() && !err.is_request());
+    assert_eq!(error_class(&err.into()), Registry);
+  }
+
+  #[tokio::test]
+  async fn a_body_that_times_out_is_a_network_error() {
+    let addr = stalling_server(b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n").await;
+    let client = reqwest::Client::builder().timeout(Duration::from_secs(60)).build().unwrap();
+    let response = client.get(format!("http://{addr}/")).send().await.unwrap();
+    // The headers are in, so the paused clock jumps straight to the timeout.
+    tokio::time::pause();
+    let err = response.bytes().await.unwrap_err();
+    assert!(err.is_timeout() && !err.is_connect() && !err.is_request());
+    assert_eq!(error_class(&err.into()), Network);
+  }
+}

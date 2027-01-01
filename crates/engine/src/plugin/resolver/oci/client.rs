@@ -1,7 +1,7 @@
-use crate::plugin::resolver::oci::auth::{is_auth_failure, registry_error_message};
+use crate::plugin::resolver::oci::error_class::{ErrorClass, error_class, registry_error_message};
 use crate::plugin::resolver::{CONNECT_TIMEOUT, READ_TIMEOUT, ResolveError};
 use oci_client::client::{ClientConfig, ClientProtocol};
-use oci_client::errors::{OciDistributionError, OciErrorCode};
+use oci_client::errors::OciDistributionError;
 use oci_client::manifest::{OciDescriptor, OciImageManifest};
 use oci_client::secrets::RegistryAuth;
 use oci_client::{Client, Reference, RegistryOperation};
@@ -98,26 +98,12 @@ impl OciClient {
   #[must_use]
   fn map_oci_error(err: &OciDistributionError) -> ResolveError {
     let msg = registry_error_message(err);
-    if is_auth_failure(err) {
-      return ResolveError::Auth(msg);
-    }
-    match err {
-      OciDistributionError::ServerError { code: 404, .. }
-      | OciDistributionError::RegistryError { code: 404, .. }
-      | OciDistributionError::ImageManifestNotFoundError(_) => ResolveError::NotFound(msg),
-      OciDistributionError::RegistryError { envelope, .. }
-        if envelope.errors.iter().any(|e| {
-          matches!(
-            e.code,
-            OciErrorCode::ManifestUnknown | OciErrorCode::BlobUnknown | OciErrorCode::NameUnknown | OciErrorCode::NotFound
-          )
-        }) =>
-      {
-        ResolveError::NotFound(msg)
-      }
-      OciDistributionError::DigestError(_) => ResolveError::DigestMismatch(msg),
-      OciDistributionError::RequestError(e) if e.is_connect() || e.is_timeout() || e.is_request() => ResolveError::Network(msg),
-      _ => ResolveError::Registry(msg),
+    match error_class(err) {
+      ErrorClass::Auth => ResolveError::Auth(msg),
+      ErrorClass::NotFound => ResolveError::NotFound(msg),
+      ErrorClass::DigestMismatch => ResolveError::DigestMismatch(msg),
+      ErrorClass::Network => ResolveError::Network(msg),
+      ErrorClass::Registry => ResolveError::Registry(msg),
     }
   }
 }
@@ -125,7 +111,6 @@ impl OciClient {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::plugin::resolver::tests::stalling_server;
 
   #[test]
   fn client_config_trusts_the_sign_in_server_of_registries_that_use_another_one() {
@@ -149,26 +134,5 @@ mod tests {
     let config = client_config(ClientProtocol::default(), CONNECT_TIMEOUT, READ_TIMEOUT);
     assert_eq!(config.connect_timeout, Some(CONNECT_TIMEOUT));
     assert_eq!(config.read_timeout, Some(READ_TIMEOUT));
-  }
-
-  #[tokio::test]
-  async fn a_request_that_cannot_be_built_is_a_registry_error() {
-    let err = reqwest::Client::new().get("not a url").send().await.unwrap_err();
-    assert!(!err.is_connect() && !err.is_timeout() && !err.is_request());
-    let mapped = OciClient::map_oci_error(&OciDistributionError::RequestError(err));
-    assert!(matches!(mapped, ResolveError::Registry(_)), "got: {mapped:?}");
-  }
-
-  #[tokio::test]
-  async fn a_body_that_times_out_is_a_network_error() {
-    let addr = stalling_server(b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n").await;
-    let client = reqwest::Client::builder().timeout(Duration::from_secs(60)).build().unwrap();
-    let response = client.get(format!("http://{addr}/")).send().await.unwrap();
-    // The headers are in, so the paused clock jumps straight to the timeout.
-    tokio::time::pause();
-    let err = response.bytes().await.unwrap_err();
-    assert!(err.is_timeout() && !err.is_connect() && !err.is_request());
-    let mapped = OciClient::map_oci_error(&OciDistributionError::RequestError(err));
-    assert!(matches!(mapped, ResolveError::Network(_)), "got: {mapped:?}");
   }
 }

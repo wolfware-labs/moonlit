@@ -1,7 +1,8 @@
 use crate::plugin::artifact::{PluginArtifact, PluginArtifactMetadata};
 use crate::plugin::publish::error::PublishError;
-use crate::plugin::resolver::oci::auth::{is_auth_failure, registry_error_message, resolve_auth};
+use crate::plugin::resolver::oci::auth::resolve_auth;
 use crate::plugin::resolver::oci::client::client_config;
+use crate::plugin::resolver::oci::error_class::{ErrorClass, error_class, registry_error_message};
 use crate::plugin::resolver::{CONNECT_TIMEOUT, READ_TIMEOUT};
 use oci_client::client::{ClientConfig, ClientProtocol, PushResponse};
 use oci_client::secrets::RegistryAuth;
@@ -73,10 +74,11 @@ impl PushClient for OciPushClient {
 #[must_use]
 fn map_push_error(err: &oci_client::errors::OciDistributionError) -> PublishError {
   let msg = registry_error_message(err);
-  if is_auth_failure(err) {
-    PublishError::Auth(msg)
-  } else {
-    PublishError::Network(msg)
+  match error_class(err) {
+    ErrorClass::Auth => PublishError::Auth(msg),
+    ErrorClass::NotFound | ErrorClass::DigestMismatch | ErrorClass::Network | ErrorClass::Registry => {
+      PublishError::Network(msg)
+    }
   }
 }
 

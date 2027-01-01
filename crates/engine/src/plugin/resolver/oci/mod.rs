@@ -1,5 +1,6 @@
 pub mod auth;
 pub(crate) mod client;
+pub(crate) mod error_class;
 
 use crate::cache::{Cache, PluginMeta};
 use crate::plugin::resolver::oci::client::OciClient;
