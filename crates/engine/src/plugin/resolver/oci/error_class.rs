@@ -69,6 +69,16 @@ pub(crate) fn failure_cause<'a>(
   }
 }
 
+/// The HTTP status with which a token service refused the login it was sent. A rate limit, a failed service and a sign-in
+/// address that Moonlit does not trust say nothing about the login, so they give `None`.
+#[must_use]
+pub(crate) fn refused_login_status(sign_in: &OciDistributionError) -> Option<u16> {
+  match sign_in {
+    OciDistributionError::AuthenticationFailure { status, .. } if error_class(sign_in) == ErrorClass::Auth => Some(*status),
+    _ => None,
+  }
+}
+
 /// The status decides. The codes only add a sign-in problem to a 404, and decide for the statuses that say nothing.
 #[must_use]
 fn refusal_class(status: u16, errors: &[OciError]) -> ErrorClass {
@@ -120,7 +130,7 @@ pub(crate) fn registry_error_message(err: &OciDistributionError) -> String {
 #[cfg(test)]
 mod tests {
   use super::ErrorClass::{Auth, DigestMismatch, Network, NotFound, Registry};
-  use super::{error_class, registry_error_message};
+  use super::{error_class, refused_login_status, registry_error_message};
   use crate::plugin::resolver::tests::stalling_server;
   use oci_client::errors::{DigestError, OciDistributionError as Error, OciEnvelope, OciError, OciErrorCode as Code};
   use reqwest::header::HeaderValue;
@@ -208,6 +218,25 @@ mod tests {
         };
         assert_eq!(error_class(&err), expected, "{err:?}");
       }
+    }
+  }
+
+  #[test]
+  fn only_a_token_service_that_turns_the_login_down_refuses_it() {
+    for (status, expected) in [(400, Some(400)), (401, Some(401)), (403, Some(403)), (429, None), (503, None)] {
+      let err = Error::AuthenticationFailure {
+        status,
+        reason: String::new(),
+      };
+      assert_eq!(refused_login_status(&err), expected, "{err:?}");
+    }
+    for err in [
+      Error::UntrustedTokenRealm {
+        registry: "registry.example".into(),
+      },
+      Error::UnauthorizedError { url: String::new() },
+    ] {
+      assert_eq!(refused_login_status(&err), None, "{err:?}");
     }
   }
 
