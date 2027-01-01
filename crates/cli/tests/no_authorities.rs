@@ -75,3 +75,13 @@ async fn a_cached_plugin_needs_no_authorities() {
     inspect(moonlit(), &url, cache.path());
   }
 }
+
+#[test]
+fn publishing_says_why_it_fails() {
+  let reference = format!("oci://{UNUSED}/acme/plugin:1.0.0");
+  let assert = moonlit()
+    .args(["plugin", "publish", &reference, "--file"])
+    .arg(fixtures::fixture("test_plugin.wasm"))
+    .assert();
+  assert_explained(assert, 3);
+}

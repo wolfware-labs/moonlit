@@ -210,7 +210,13 @@ fn publish_oci_plugin(c: &mut Criterion) {
   )
   .expect("store token");
   let meta = publish_metadata();
-  let setup = || (OciPushClient::with_plain_http_for(&host), FIXTURE.to_vec(), meta.clone());
+  let setup = || {
+    (
+      OciPushClient::with_plain_http_for(&host).expect("client"),
+      FIXTURE.to_vec(),
+      meta.clone(),
+    )
+  };
   let publish = |(client, wasm, meta): (OciPushClient, Vec<u8>, PluginArtifactMetadata)| {
     rt.block_on(publish_plugin(black_box(&reference), wasm, meta, home.path(), &client))
       .expect("publish")
@@ -246,7 +252,13 @@ fn refuse_oci_publish(c: &mut Criterion) {
     let server = rt.block_on(refusing_publish_registry(status));
     let host = server.address().to_string();
     let reference = format!("{host}/w/plugin:0.1.0");
-    let setup = || (OciPushClient::with_plain_http_for(&host), FIXTURE.to_vec(), meta.clone());
+    let setup = || {
+      (
+        OciPushClient::with_plain_http_for(&host).expect("client"),
+        FIXTURE.to_vec(),
+        meta.clone(),
+      )
+    };
     let publish = |(client, wasm, meta): (OciPushClient, Vec<u8>, PluginArtifactMetadata)| {
       rt.block_on(publish_plugin(black_box(&reference), wasm, meta, home.path(), &client))
         .unwrap_err()

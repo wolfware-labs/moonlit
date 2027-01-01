@@ -1,3 +1,4 @@
+use crate::https;
 use crate::plugin::artifact::{PluginArtifact, PluginArtifactMetadata};
 use crate::plugin::publish::error::PublishError;
 use crate::plugin::resolver::oci::auth::resolve_auth;
@@ -28,12 +29,8 @@ pub struct PublishOutcome {
 
 pub struct OciPushClient(Client);
 
-#[must_use]
-pub fn new_push_client() -> OciPushClient {
-  OciPushClient(
-    Client::try_from(push_config(ClientProtocol::default()))
-      .expect("the OCI client builds with static timeouts and the default TLS backend"),
-  )
+pub fn new_push_client() -> Result<OciPushClient, PublishError> {
+  OciPushClient::with_protocol(ClientProtocol::default())
 }
 
 fn push_config(protocol: ClientProtocol) -> ClientConfig {
@@ -41,11 +38,14 @@ fn push_config(protocol: ClientProtocol) -> ClientConfig {
 }
 
 impl OciPushClient {
-  #[must_use]
-  pub fn with_plain_http_for(registry: &str) -> Self {
-    Self(Client::new(push_config(ClientProtocol::HttpsExcept(vec![
-      registry.to_string(),
-    ]))))
+  pub fn with_plain_http_for(registry: &str) -> Result<Self, PublishError> {
+    Self::with_protocol(ClientProtocol::HttpsExcept(vec![registry.to_string()]))
+  }
+
+  fn with_protocol(protocol: ClientProtocol) -> Result<Self, PublishError> {
+    Client::try_from(push_config(protocol))
+      .map(Self)
+      .map_err(|e| PublishError::Network(https::unavailable(&e)))
   }
 }
 
@@ -287,7 +287,7 @@ mod tests {
       component_importing(&["0.4.0"]),
       metadata(),
       home,
-      &OciPushClient::with_plain_http_for(&host),
+      &OciPushClient::with_plain_http_for(&host).unwrap(),
     )
     .await
   }
@@ -306,7 +306,7 @@ mod tests {
       wasm,
       metadata(),
       home.path(),
-      &OciPushClient::with_plain_http_for(&host),
+      &OciPushClient::with_plain_http_for(&host).unwrap(),
     )
     .await
     .unwrap();
@@ -467,7 +467,7 @@ mod tests {
 
   #[test]
   fn the_production_push_client_is_constructible() {
-    let _client = new_push_client();
+    assert!(new_push_client().is_ok());
   }
 
   #[test]

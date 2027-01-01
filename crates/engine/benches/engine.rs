@@ -13,7 +13,7 @@ use moonlit_engine::pipeline::manifest::PipelineManifest;
 use moonlit_engine::pipeline::{EventReceiver, Pipeline, PipelineEvent, PipelineOptions, event_channel};
 use moonlit_engine::plugin::host::{HostEventSink, NullSink, ReleaseContext, drive_relative, load_machine_trust};
 use moonlit_engine::plugin::permissions::{DeclaredPermission, PermissionKind, uncovered_required};
-use moonlit_engine::plugin::publish::{PluginArtifact, PluginArtifactMetadata};
+use moonlit_engine::plugin::publish::{PluginArtifact, PluginArtifactMetadata, new_push_client};
 use moonlit_engine::plugin::world::{PLUGIN_WORLD, check, supports};
 use moonlit_engine::plugin::{Plugin, PluginInstance, PluginInstanceConfig};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -484,6 +484,14 @@ fn drive_relative_hits() -> usize {
     .sum()
 }
 
+/// Builds the client of `moonlit plugin publish`. Reads the certificates of the machine it runs on, so compare its
+/// results only on one machine.
+fn build_push_client(c: &mut Criterion) {
+  c.bench_function("build_push_client", |b| {
+    b.iter(|| new_push_client().unwrap_or_else(|e| panic!("push client: {e}")));
+  });
+}
+
 fn exec_program_checks(c: &mut Criterion) {
   assert_eq!(drive_relative_hits(), 1, "only C:tool.exe, and only as Windows");
   c.bench_function("exec_program_checks", |b| b.iter(drive_relative_hits));
@@ -693,6 +701,7 @@ criterion_group!(
   check_grants,
   check_plugin_contract,
   assemble_plugin_artifact,
+  build_push_client,
   exec_program_checks,
   deliver_log_lines,
   load_pipeline,

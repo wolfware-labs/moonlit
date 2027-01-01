@@ -82,9 +82,12 @@ pub async fn run(output: Option<OutputMode>, args: PluginPublishArgs) -> i32 {
   };
 
   let home = moonlit_engine::paths::home_dir().unwrap_or_default();
-  let client = new_push_client();
   let raw_ref = strip_oci_scheme(&args.reference);
-  match publish_plugin(raw_ref, bytes, publish_meta, &home, &client).await {
+  let published = match new_push_client() {
+    Ok(client) => publish_plugin(raw_ref, bytes, publish_meta, &home, &client).await,
+    Err(e) => Err(e),
+  };
+  match published {
     Ok(outcome) => {
       match resolve_mode(output) {
         OutputMode::Json => println!(
