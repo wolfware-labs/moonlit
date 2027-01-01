@@ -14,6 +14,7 @@ use fixtures::fixture_bytes;
 use predicates::str::contains;
 use serde_json::{Value, json};
 use tempfile::TempDir;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use wiremock::matchers::{body_string_contains, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -370,12 +371,10 @@ async fn update_skips_a_plugin_whose_lookup_fails_and_updates_the_rest() {
   assert_eq!(project.release(), release.replace("test-plugin:1.0.0", "test-plugin:1.0.1"));
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn update_skips_a_plugin_whose_new_version_cannot_be_fetched_and_updates_the_rest() {
-  let server = registry(&[("1.0.0", "pdk_sample.wasm"), ("1.0.1", "pdk_sample.wasm")]).await;
-  let missing = MockServer::start().await;
+async fn other_registry() -> MockServer {
+  let server = MockServer::start().await;
   mount(
-    &missing,
+    &server,
     &["query versions("],
     json!({ "package": { "versions": [
       { "version": "1.0.0", "yanked": false, "status": "VERIFIED" },
@@ -384,11 +383,18 @@ async fn update_skips_a_plugin_whose_new_version_cannot_be_fetched_and_updates_t
   )
   .await;
   mount(
-    &missing,
+    &server,
     &["query packageVersion("],
     json!({ "packageVersion": { "version": "1.0.1", "worldVersion": WORLD, "status": "VERIFIED", "middlewares": [] } }),
   )
   .await;
+  server
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn update_skips_a_plugin_whose_new_version_cannot_be_fetched_and_updates_the_rest() {
+  let server = registry(&[("1.0.0", "pdk_sample.wasm"), ("1.0.1", "pdk_sample.wasm")]).await;
+  let missing = other_registry().await;
   let project = Project::new(&server, "1.0.0", "");
   let release = with_other(&project, &missing);
 
@@ -420,6 +426,38 @@ async fn update_exits_3_and_writes_nothing_when_a_registry_cannot_be_reached() {
     .code(3)
     .stderr(contains("other: registry request failed: "));
 
+  assert_eq!(project.release(), release);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn update_exits_3_and_writes_nothing_when_a_download_is_cut() {
+  let server = registry(&[("1.0.0", "pdk_sample.wasm"), ("1.0.1", "pdk_sample.wasm")]).await;
+  let project = Project::new(&server, "1.0.0", "");
+  let other = other_registry().await;
+  let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+  let location = format!("http://{}/manifest", listener.local_addr().unwrap());
+  tokio::spawn(async move {
+    while let Ok((mut stream, _)) = listener.accept().await {
+      tokio::spawn(async move {
+        let mut request = [0; 4096];
+        if matches!(stream.read(&mut request).await, Ok(1..)) {
+          let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nabc").await;
+        }
+      });
+    }
+  });
+  Mock::given(method("GET"))
+    .and(path("/v2/acme/other/manifests/1.0.1"))
+    .respond_with(ResponseTemplate::new(302).insert_header("Location", location.as_str()))
+    .expect(1..)
+    .mount(&other)
+    .await;
+  let release = with_other(&project, &other);
+
+  project.update(&[]).code(3).stderr(contains(format!(
+    "other: cannot resolve 'oci://{}/acme/other:1.0.1': network error while resolving plugin: ",
+    other.address()
+  )));
   assert_eq!(project.release(), release);
 }
 
