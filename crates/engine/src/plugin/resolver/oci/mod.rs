@@ -670,8 +670,10 @@ mod tests {
   #[tokio::test]
   async fn an_error_code_outside_the_oci_list_is_read_by_its_status() {
     let body = r#"{"errors":[{"code":"ARTIFACT_LOCKED","message":"artifact is locked"}]}"#;
-    let refused = failing_resolve(403, body).await;
-    assert!(matches!(refused, ResolveError::Auth(_)), "{refused:?}");
+    for status in [401, 403] {
+      let refused = failing_resolve(status, body).await;
+      assert!(matches!(refused, ResolveError::Auth(_)), "{status}: {refused:?}");
+    }
     let missing = failing_resolve(404, body).await;
     assert!(matches!(missing, ResolveError::NotFound(_)), "{missing:?}");
     let other = failing_resolve(409, body).await;
