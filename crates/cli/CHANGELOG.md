@@ -2,6 +2,81 @@
 
 All notable changes to the Moonlit CLI are documented here.
 
+## [6.2.1](https://github.com/wolfware-labs/moonlit/compare/moonlit-v6.2.0...moonlit-v6.2.1) (2027-01-01)
+
+### ⚠ BREAKING CHANGES
+
+* **pdk:** Middleware::execute now returns
+Result<Self::Output, MiddlewareError>. Return Ok(output) or
+Err(message.into()) and replace with_warning with ctx.add_warning.
+testing::run still returns moonlit_pdk::MiddlewareResult.
+Both scaffold modes generate this signature. Use --pdk-path with
+the current kit until the registry default moves past 0.1.0.
+
+Signed-off-by: Mariano Santoro <mariano.santoro@wolfware.dev>
+
+* test(pdk): check the text of a middleware error
+
+A middleware error can reach an author through four conversions.
+Check the full message each one displays.
+
+No behavior to test beyond the existing display implementation.
+
+Signed-off-by: Mariano Santoro <mariano.santoro@wolfware.dev>
+
+* docs(pdk): say which warnings a test run returns
+
+A reused context loses its earlier warnings at dispatch. Explain when
+that happens and how the macro reports errors before it calls a step.
+Give the minimum kit version in the README so the advice applies even
+after the scaffold changes its default.
+
+No behavior to test in these documentation changes.
+
+Signed-off-by: Mariano Santoro <mariano.santoro@wolfware.dev>
+
+* test(engine): measure plugin steps that fail
+
+Compare a literal failure, a config error and an input binding error
+on one plugin instance. The sample's fail step now parses its label
+so an array exercises the kit's error conversion.
+
+Rebuild the expected output crates/engine/tests/fixtures/pdk_sample.wasm
+as approved in "Extend fail step (Recommended)" (2026-12-31).
+
+Signed-off-by: Mariano Santoro <mariano.santoro@wolfware.dev>
+
+* test(pdk-macros): check the code generated for each middleware
+
+The macro crate's tests passed even if dispatch lost every arm.
+Check the order of entries and arms for two middlewares and verify
+that the generated code stores and attaches state and config.
+
+No behavior to test beyond the existing macro expansion.
+
+Signed-off-by: Mariano Santoro <mariano.santoro@wolfware.dev>
+
+* fix(pdk): accept any borrowed message in a middleware error
+
+A step could not return a message borrowed from its input without
+copying it first. The error already owns a copy, so the borrow only
+needs to last through the conversion.
+
+"Accept any borrowed text (Recommended)" (2026-12-31).
+
+Signed-off-by: Mariano Santoro <mariano.santoro@wolfware.dev>
+
+### Features
+
+* **pdk:** resolve file paths in the plugin working directory ([#134](https://github.com/wolfware-labs/moonlit/issues/134)) ([0bddb7b](https://github.com/wolfware-labs/moonlit/commit/0bddb7b94e54703db1b90107b4324d8a7bbca619))
+* **pdk:** return a Result from middleware execution ([#138](https://github.com/wolfware-labs/moonlit/issues/138)) ([1817fa1](https://github.com/wolfware-labs/moonlit/commit/1817fa17404fa881f06d1b6701dfb4eb9da46073))
+
+### Bug Fixes
+
+* **deps:** update oci-client to 0.19.0 ([#136](https://github.com/wolfware-labs/moonlit/issues/136)) ([64298b4](https://github.com/wolfware-labs/moonlit/commit/64298b4d8282e763a5e292b6f10b64851bf8a988))
+* explain missing certificate authorities instead of panicking ([#139](https://github.com/wolfware-labs/moonlit/issues/139)) ([69be3de](https://github.com/wolfware-labs/moonlit/commit/69be3de437c9600acaec6f0b537e516eace05978))
+* **pdk:** deliver HTTP request bodies over 4 KiB ([#123](https://github.com/wolfware-labs/moonlit/issues/123)) ([502cd8a](https://github.com/wolfware-labs/moonlit/commit/502cd8abc67e329382944207bfe1f7e7e4f8aea9)), closes [#127](https://github.com/wolfware-labs/moonlit/issues/127)
+
 ## [6.2.0](https://github.com/wolfware-labs/moonlit/compare/moonlit-v6.1.1...moonlit-v6.2.0) (2026-12-30)
 
 ### Features
