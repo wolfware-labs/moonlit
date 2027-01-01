@@ -97,6 +97,9 @@ pub(crate) fn registry_error_message(err: &OciDistributionError) -> String {
     OciDistributionError::UntrustedTokenRealm { registry } => {
       format!("{registry} asks to sign in at an address Moonlit does not trust, so no credentials were sent there")
     }
+    OciDistributionError::AuthenticationFailure { status, reason } if error_class(err) == ErrorClass::Registry => {
+      format!("the registry's sign-in service answered with HTTP {status}: {reason}")
+    }
     _ => err.to_string(),
   }
 }
@@ -104,7 +107,7 @@ pub(crate) fn registry_error_message(err: &OciDistributionError) -> String {
 #[cfg(test)]
 mod tests {
   use super::ErrorClass::{Auth, DigestMismatch, Network, NotFound, Registry};
-  use super::error_class;
+  use super::{error_class, registry_error_message};
   use crate::plugin::resolver::tests::stalling_server;
   use oci_client::errors::{DigestError, OciDistributionError as Error, OciEnvelope, OciError, OciErrorCode as Code};
   use reqwest::header::HeaderValue;
@@ -235,6 +238,21 @@ mod tests {
       (Error::VersionedParsingError("invalid".into()), Registry),
     ] {
       assert_eq!(error_class(&err), expected, "{err:?}");
+    }
+  }
+
+  #[test]
+  fn only_a_failing_token_service_is_named_in_its_error() {
+    for (status, expected) in [
+      (429, "the registry's sign-in service answered with HTTP 429: slow down"),
+      (503, "the registry's sign-in service answered with HTTP 503: slow down"),
+      (401, "Authentication failure (HTTP 401): slow down"),
+    ] {
+      let err = Error::AuthenticationFailure {
+        status,
+        reason: "slow down".into(),
+      };
+      assert_eq!(registry_error_message(&err), expected, "HTTP {status}");
     }
   }
 
