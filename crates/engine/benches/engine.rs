@@ -6,6 +6,7 @@ use std::time::Duration;
 use criterion::{BatchSize, Criterion, SamplingMode, criterion_group, criterion_main};
 use moonlit_engine::engine::config::EngineSettings;
 use moonlit_engine::engine::{CallLimits, Engine};
+use moonlit_engine::https;
 use moonlit_engine::logging::LogLevel;
 use moonlit_engine::pipeline::config::{FilesystemAccess, Permissions, parse_config};
 use moonlit_engine::pipeline::manifest::PipelineManifest;
@@ -405,6 +406,18 @@ fn load_machine_certificates(c: &mut Criterion) {
   });
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error("builder error")]
+struct BuildError(#[source] std::io::Error);
+
+/// The message of a command that could not build its HTTP client, from an error nested as reqwest nests it.
+fn explain_missing_certificates(c: &mut Criterion) {
+  let error = BuildError(std::io::Error::other("No CA certificates were loaded from the system"));
+  let explain = || https::unavailable(black_box(&error));
+  assert!(explain().contains("No CA certificates"));
+  c.bench_function("explain_missing_certificates", |b| b.iter(explain));
+}
+
 fn declaration(kind: PermissionKind, values: &[&str], optional: bool) -> DeclaredPermission {
   DeclaredPermission {
     kind,
@@ -676,6 +689,7 @@ criterion_group!(
   plugin_http_get,
   pdk_http_post,
   load_machine_certificates,
+  explain_missing_certificates,
   check_grants,
   check_plugin_contract,
   assemble_plugin_artifact,

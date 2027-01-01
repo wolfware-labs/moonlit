@@ -47,7 +47,7 @@ fn tls_config(scheme: Option<&Scheme>) -> Result<Arc<ClientConfig>, Error> {
   }
   MACHINE_TRUST
     .clone()
-    .map_err(|e| Error::InternalError(Some(format!("cannot verify HTTPS servers on this machine: {e}"))))
+    .map_err(|e| Error::InternalError(Some(crate::https::unavailable(&e))))
 }
 
 pub struct AllowlistHooks {

@@ -1,0 +1,77 @@
+//! Commands on a machine without certificate authorities, through the real binary.
+#![cfg(target_os = "linux")]
+
+#[path = "support/fixtures.rs"]
+mod fixtures;
+#[path = "support/isolated.rs"]
+mod isolated;
+#[path = "support/oci_mock.rs"]
+mod oci_mock;
+
+use std::path::Path;
+
+use assert_cmd::assert::Assert;
+use predicates::prelude::PredicateBooleanExt;
+use predicates::str::contains;
+use wiremock::matchers::{method, path};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+/// Nothing listens there, so a command that gets as far as connecting fails with another message.
+const UNUSED: &str = "127.0.0.1:1";
+
+/// `moonlit` with an empty list of certificate authorities, which only Linux reads from a file it is told.
+fn moonlit() -> isolated::Moonlit {
+  let mut moonlit = isolated::moonlit();
+  moonlit.env("SSL_CERT_FILE", "/dev/null").env_remove("SSL_CERT_DIR");
+  moonlit
+}
+
+fn assert_explained(assert: Assert, code: i32) {
+  assert.code(code).stderr(
+    contains("cannot verify HTTPS servers on this machine")
+      .and(contains("No CA certificates were loaded from the system"))
+      .and(contains("SSL_CERT_FILE")),
+  );
+}
+
+#[test]
+fn a_plugin_download_says_why_it_fails() {
+  let url = format!("https://{UNUSED}/plugin.wasm");
+  assert_explained(moonlit().args(["plugin", "inspect", &url]).assert(), 3);
+}
+
+#[test]
+fn a_plugin_pull_says_why_it_fails() {
+  for host in [UNUSED, "registry.example.com"] {
+    let url = format!("oci://{host}/acme/plugin:1.0.0");
+    assert_explained(moonlit().args(["plugin", "inspect", &url]).assert(), 3);
+  }
+}
+
+fn inspect(mut moonlit: isolated::Moonlit, url: &str, cache: &Path) {
+  moonlit
+    .env("MOONLIT_CACHE_DIR", cache)
+    .args(["plugin", "inspect", url])
+    .assert()
+    .success();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cached_plugin_needs_no_authorities() {
+  let wasm = fixtures::fixture_bytes("test_plugin.wasm");
+  let server = MockServer::start().await;
+  oci_mock::serve_plugin(&server, "acme/plugin", "1.0.0", &wasm, "moonlit:plugin@0.4.0").await;
+  Mock::given(method("GET"))
+    .and(path("/plugin.wasm"))
+    .respond_with(ResponseTemplate::new(200).set_body_bytes(wasm))
+    .mount(&server)
+    .await;
+  let cache = tempfile::tempdir().unwrap();
+  for url in [
+    format!("{}/plugin.wasm", server.uri()),
+    format!("oci://{}/acme/plugin:1.0.0", server.address()),
+  ] {
+    inspect(isolated::moonlit(), &url, cache.path());
+    inspect(moonlit(), &url, cache.path());
+  }
+}

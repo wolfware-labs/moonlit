@@ -1,6 +1,7 @@
 use crate::cache::{Cache, PluginMeta, url_key};
 use std::time::Duration;
 
+use crate::https;
 use crate::plugin::resolver::{CONNECT_TIMEOUT, ProgressFn, READ_TIMEOUT, ResolveError, ResolveOptions, ResolvedPlugin};
 use crate::redirect;
 
@@ -31,7 +32,7 @@ fn check_redirect(previous: &[reqwest::Url], next: &reqwest::Url) -> Result<(), 
   Ok(())
 }
 
-fn download_client(connect: Duration, read: Duration) -> reqwest::Client {
+fn download_client(connect: Duration, read: Duration) -> Result<reqwest::Client, ResolveError> {
   let policy = reqwest::redirect::Policy::custom(|attempt| match check_redirect(attempt.previous(), attempt.url()) {
     Ok(()) => attempt.follow(),
     Err(refusal) => attempt.error(refusal),
@@ -41,7 +42,7 @@ fn download_client(connect: Duration, read: Duration) -> reqwest::Client {
     .read_timeout(read)
     .redirect(policy)
     .build()
-    .expect("the reqwest client builds with static timeouts and the default TLS backend")
+    .map_err(|e| ResolveError::Network(https::unavailable(&e)))
 }
 
 pub async fn resolve_http(
@@ -50,12 +51,13 @@ pub async fn resolve_http(
   cache: &Cache,
   progress: Option<ProgressFn<'_>>,
 ) -> Result<ResolvedPlugin, ResolveError> {
-  let client = download_client(CONNECT_TIMEOUT, READ_TIMEOUT);
-  resolve_http_with(&client, url, opts, cache, progress).await
+  let connect = || download_client(CONNECT_TIMEOUT, READ_TIMEOUT);
+  resolve_http_with(connect, url, opts, cache, progress).await
 }
 
+/// `connect` builds the client, and is called only when the plugin has to be downloaded.
 async fn resolve_http_with(
-  client: &reqwest::Client,
+  connect: impl FnOnce() -> Result<reqwest::Client, ResolveError>,
   url: &str,
   opts: &ResolveOptions,
   cache: &Cache,
@@ -76,7 +78,7 @@ async fn resolve_http_with(
     return Err(ResolveError::OfflineMiss(url.to_string()));
   }
 
-  let mut response = client
+  let mut response = connect()?
     .get(url)
     .send()
     .await
@@ -141,9 +143,9 @@ mod tests {
     let url = format!("http://{addr}/plugin.wasm");
     let dir = tempfile::tempdir().unwrap();
     let cache = Cache::with_root_and_clock(dir.path().to_path_buf(), Box::new(SystemClock));
-    let client = download_client(CONNECT_TIMEOUT, READ_TIMEOUT);
+    let connect = || download_client(CONNECT_TIMEOUT, READ_TIMEOUT);
 
-    let err = resolve_http_with(&client, &url, &ResolveOptions::default(), &cache, None)
+    let err = resolve_http_with(connect, &url, &ResolveOptions::default(), &cache, None)
       .await
       .unwrap_err();
     assert!(
@@ -159,12 +161,41 @@ mod tests {
     let dir = tempfile::tempdir().unwrap();
     let cache = Cache::with_root_and_clock(dir.path().to_path_buf(), Box::new(SystemClock));
     let opts = ResolveOptions::default();
-    let client = download_client(Duration::from_millis(200), Duration::from_millis(200));
+    let connect = || download_client(Duration::from_millis(200), Duration::from_millis(200));
 
-    let result = tokio::time::timeout(HANG_GUARD, resolve_http_with(&client, &url, &opts, &cache, None)).await;
+    let result = tokio::time::timeout(HANG_GUARD, resolve_http_with(connect, &url, &opts, &cache, None)).await;
 
     let err = result.expect("resolve returned before the outer timeout").unwrap_err();
     assert!(matches!(err, ResolveError::Network(_)), "{err:?}");
+  }
+
+  #[tokio::test]
+  async fn only_a_download_needs_a_client() {
+    let url = "https://example.com/plugin.wasm";
+    let dir = tempfile::tempdir().unwrap();
+    let cache = Cache::with_root_and_clock(dir.path().to_path_buf(), Box::new(SystemClock));
+    let online = ResolveOptions::default();
+    let offline = ResolveOptions {
+      offline: true,
+      ..ResolveOptions::default()
+    };
+    let connect = || Err(ResolveError::Network("no client".to_string()));
+
+    let err = resolve_http_with(connect, url, &offline, &cache, None).await.unwrap_err();
+    assert!(matches!(err, ResolveError::OfflineMiss(_)), "{err:?}");
+    let err = resolve_http_with(connect, url, &online, &cache, None).await.unwrap_err();
+    assert!(matches!(&err, ResolveError::Network(m) if m == "no client"), "{err:?}");
+
+    let meta = PluginMeta {
+      source: url.to_string(),
+      digest: None,
+      layer_digest: None,
+      size: 4,
+      pulled_at: cache.now_unix(),
+      middlewares: None,
+    };
+    cache.store_plugin(&url_key(url), &meta, b"wasm").unwrap();
+    assert!(resolve_http_with(connect, url, &online, &cache, None).await.unwrap().cached);
   }
 
   fn urls(list: &[&str]) -> Vec<reqwest::Url> {
@@ -231,9 +262,9 @@ mod tests {
     let dir = tempfile::tempdir().unwrap();
     let cache = Cache::with_root_and_clock(dir.path().to_path_buf(), Box::new(SystemClock));
     let opts = ResolveOptions::default();
-    let client = download_client(Duration::from_secs(5), Duration::from_secs(5));
+    let connect = || download_client(Duration::from_secs(5), Duration::from_secs(5));
 
-    let resolved = resolve_http_with(&client, &format!("{}/first", server.uri()), &opts, &cache, None)
+    let resolved = resolve_http_with(connect, &format!("{}/first", server.uri()), &opts, &cache, None)
       .await
       .expect("the redirect is followed");
     assert_eq!(std::fs::read(resolved.wasm_path).unwrap(), b"wasm");
@@ -255,9 +286,9 @@ mod tests {
     let dir = tempfile::tempdir().unwrap();
     let cache = Cache::with_root_and_clock(dir.path().to_path_buf(), Box::new(SystemClock));
     let opts = ResolveOptions::default();
-    let client = download_client(Duration::from_secs(5), Duration::from_secs(5));
+    let connect = || download_client(Duration::from_secs(5), Duration::from_secs(5));
 
-    let err = resolve_http_with(&client, &format!("{}/r0", server.uri()), &opts, &cache, None)
+    let err = resolve_http_with(connect, &format!("{}/r0", server.uri()), &opts, &cache, None)
       .await
       .unwrap_err();
     let ResolveError::Network(message) = err else {

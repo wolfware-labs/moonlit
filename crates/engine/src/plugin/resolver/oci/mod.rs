@@ -23,11 +23,12 @@ pub async fn resolve_oci(
     .parse::<Reference>()
     .map(|r| r.registry().to_string())
     .unwrap_or_default();
-  resolve_with(&OciClient::for_registry(&registry), &home, raw_ref, opts, cache, progress).await
+  resolve_with(|| OciClient::for_registry(&registry), &home, raw_ref, opts, cache, progress).await
 }
 
+/// `connect` builds the client, and is called only when the registry has to be asked.
 async fn resolve_with(
-  client: &OciClient,
+  connect: impl Fn() -> Result<OciClient, ResolveError>,
   home: &Path,
   raw_ref: &str,
   opts: &ResolveOptions,
@@ -41,7 +42,7 @@ async fn resolve_with(
   let source = format!("oci://{raw_ref}");
 
   let mut network = false;
-  let mut fetched: Option<(OciImageManifest, String)> = None;
+  let mut fetched: Option<(OciClient, OciImageManifest, String)> = None;
 
   let manifest_digest: String = if let Some(pinned) = reference.digest() {
     pinned.to_string()
@@ -50,12 +51,13 @@ async fn resolve_with(
   } else if opts.offline {
     return Err(ResolveError::OfflineMiss(source));
   } else {
+    let client = connect()?;
     let (manifest, digest) = client.pull_image_manifest(&reference, &auth).await?;
     network = true;
     cache
       .write_ref(raw_ref, &digest)
       .map_err(|e| ResolveError::Io(e.to_string()))?;
-    fetched = Some((manifest, digest.clone()));
+    fetched = Some((client, manifest, digest.clone()));
     digest
   };
 
@@ -76,9 +78,12 @@ async fn resolve_with(
     return Err(ResolveError::OfflineMiss(source));
   }
 
-  let (manifest, fetched_digest) = match fetched {
-    Some(pair) => pair,
-    None => client.pull_image_manifest(&reference, &auth).await?,
+  let (client, manifest, fetched_digest) = if let Some(fetched) = fetched {
+    fetched
+  } else {
+    let client = connect()?;
+    let (manifest, digest) = client.pull_image_manifest(&reference, &auth).await?;
+    (client, manifest, digest)
   };
   let manifest_digest = fetched_digest;
   let cache_key = manifest_digest.replace(':', "-");
@@ -298,8 +303,8 @@ pub(crate) mod tests {
     progress: Option<ProgressFn<'_>>,
   ) -> Result<ResolvedPlugin, ResolveError> {
     let home = tempfile::tempdir().unwrap();
-    let client = OciClient::with_plain_http_for(host);
-    resolve_with(&client, home.path(), raw_ref, &opts(offline), cache, progress).await
+    let connect = || OciClient::with_plain_http_for(host);
+    resolve_with(connect, home.path(), raw_ref, &opts(offline), cache, progress).await
   }
 
   async fn pull_from(server: &MockServer, home: &Path) -> Result<Vec<u8>, ResolveError> {
@@ -307,7 +312,7 @@ pub(crate) mod tests {
     let dir = tempfile::tempdir().unwrap();
     let cache = cache_at(&dir, &Arc::new(AtomicU64::new(1_000)));
     let resolved = resolve_with(
-      &OciClient::with_plain_http_for(&host),
+      || OciClient::with_plain_http_for(&host),
       home,
       &format!("{host}/w/plugin:1.0.0"),
       &opts(false),
@@ -827,9 +832,52 @@ pub(crate) mod tests {
     assert_eq!(parse_middlewares(br#"{"moonlit":{}}"#), None);
   }
 
+  #[tokio::test]
+  async fn only_a_pull_needs_a_client() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = cache_at(&dir, &Arc::new(AtomicU64::new(1_000)));
+    let home = tempfile::tempdir().unwrap();
+    let cached = format!("sha256:{}", "a".repeat(64));
+    let missing = format!("reg.example.com/w/plugin@sha256:{}", "b".repeat(64));
+    let tagged = "reg.example.com/w/plugin:1.0.0";
+    let resolve = |raw_ref: String, offline: bool| {
+      let (cache, home) = (&cache, home.path());
+      async move {
+        let connect = || Err(ResolveError::Network("no client".to_string()));
+        resolve_with(connect, home, &raw_ref, &opts(offline), cache, None).await
+      }
+    };
+
+    for raw_ref in [tagged, &missing] {
+      let err = resolve(raw_ref.to_string(), true).await.unwrap_err();
+      assert!(matches!(err, ResolveError::OfflineMiss(_)), "{raw_ref}: {err:?}");
+      let err = resolve(raw_ref.to_string(), false).await.unwrap_err();
+      assert!(
+        matches!(&err, ResolveError::Network(m) if m == "no client"),
+        "{raw_ref}: {err:?}"
+      );
+    }
+    let err = resolve("not a reference".to_string(), false).await.unwrap_err();
+    assert!(matches!(err, ResolveError::InvalidReference(_)), "{err:?}");
+
+    let meta = PluginMeta {
+      source: format!("oci://{tagged}"),
+      digest: Some(cached.clone()),
+      layer_digest: None,
+      size: WASM.len() as u64,
+      pulled_at: cache.now_unix(),
+      middlewares: None,
+    };
+    cache.store_plugin(&cached.replace(':', "-"), &meta, WASM).unwrap();
+    cache.write_ref(tagged, &cached).unwrap();
+    for raw_ref in [tagged.to_string(), format!("reg.example.com/w/plugin@{cached}")] {
+      assert!(resolve(raw_ref, false).await.unwrap().cached);
+    }
+  }
+
   #[test]
   fn the_production_client_is_constructible() {
-    let _client = OciClient::for_registry("registry.moonlit.rs");
+    assert!(OciClient::for_registry("registry.moonlit.rs").is_ok());
   }
 
   #[tokio::test(start_paused = true)]
@@ -839,12 +887,12 @@ pub(crate) mod tests {
     let dir = tempfile::tempdir().unwrap();
     let cache = cache_at(&dir, &Arc::new(AtomicU64::new(1_000)));
     let home = tempfile::tempdir().unwrap();
-    let client = OciClient::with_plain_http_and_timeouts(&host, Duration::from_millis(200), Duration::from_millis(200));
+    let connect = || OciClient::with_plain_http_and_timeouts(&host, Duration::from_millis(200), Duration::from_millis(200));
 
     let result = tokio::time::timeout(
       HANG_GUARD,
       resolve_with(
-        &client,
+        connect,
         home.path(),
         &format!("{host}/w/plugin:1.0.0"),
         &opts(false),

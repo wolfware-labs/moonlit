@@ -81,6 +81,62 @@ fn pull_oci_plugin(c: &mut Criterion) {
   });
 }
 
+/// A plugin that is already in the cache, which needs no HTTP client.
+fn resolve_cached_plugin(c: &mut Criterion) {
+  let rt = Runtime::new().expect("tokio runtime");
+  let server = rt.block_on(registry());
+  rt.block_on(
+    Mock::given(method("GET"))
+      .and(path("/plugin.wasm"))
+      .respond_with(ResponseTemplate::new(200).set_body_bytes(FIXTURE))
+      .mount(&server),
+  );
+  let options = ResolveOptions::default();
+  let (_dir, cache) = empty_cache();
+  let mut group = c.benchmark_group("resolve_cached_plugin");
+  for (name, source) in [
+    ("http", PluginSource::Http(format!("{}/plugin.wasm", server.uri()))),
+    ("oci", PluginSource::Oci(format!("{}/w/plugin:1.0.0", server.address()))),
+  ] {
+    let resolved = || {
+      rt.block_on(resolve(black_box(&source), &options, &cache, None))
+        .expect("resolve")
+    };
+    assert!(!resolved().cached);
+    assert!(resolved().cached);
+    group.bench_function(name, |b| b.iter(resolved));
+  }
+  group.finish();
+}
+
+/// An HTTP download into an empty cache, with the client it builds.
+fn download_http_plugin(c: &mut Criterion) {
+  let rt = Runtime::new().expect("tokio runtime");
+  let server = rt.block_on(async {
+    let server = MockServer::builder().disable_request_recording().start().await;
+    Mock::given(method("GET"))
+      .and(path("/plugin.wasm"))
+      .respond_with(ResponseTemplate::new(200).set_body_bytes(FIXTURE))
+      .mount(&server)
+      .await;
+    server
+  });
+  let source = PluginSource::Http(format!("{}/plugin.wasm", server.uri()));
+  let options = ResolveOptions::default();
+  let download = |(dir, cache): (tempfile::TempDir, Cache)| {
+    let resolved = rt
+      .block_on(resolve(black_box(&source), &options, &cache, None))
+      .expect("download");
+    (dir, black_box(resolved))
+  };
+  let (_, resolved) = download(empty_cache());
+  assert!(!resolved.cached);
+
+  c.bench_function("download_http_plugin", |b| {
+    b.iter_batched(empty_cache, download, BatchSize::PerIteration);
+  });
+}
+
 fn token_challenge(server: &MockServer) -> ResponseTemplate {
   let realm = format!(r#"Bearer realm="{}/v2/token",service="registry""#, server.uri());
   ResponseTemplate::new(401).insert_header("WWW-Authenticate", realm.as_str())
@@ -358,6 +414,8 @@ fn clean_cache(c: &mut Criterion) {
 criterion_group!(
   benches,
   pull_oci_plugin,
+  resolve_cached_plugin,
+  download_http_plugin,
   publish_oci_plugin,
   clean_cache,
   drop_oci_download,
