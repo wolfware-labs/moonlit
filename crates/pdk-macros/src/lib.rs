@@ -605,6 +605,38 @@ mod tests {
   }
 
   #[test]
+  fn each_middleware_gets_a_list_entry_and_a_dispatch_arm() {
+    let middlewares = [syn::parse_quote!(First), syn::parse_quote!(Second)];
+    let entries = list_entries(&middlewares);
+    let arms = exec_arms(&middlewares);
+    assert_eq!(entries.len(), 2);
+    assert_eq!(arms.len(), 2);
+    for (index, ty) in ["First", "Second"].into_iter().enumerate() {
+      let name = format!("< {ty} as :: moonlit_pdk :: Middleware > :: NAME");
+      let entry = entries[index].to_string();
+      let arm = arms[index].to_string();
+      assert!(entry.contains(&name), "got: {entry}");
+      assert!(arm.starts_with(&format!("{name} =>")), "got: {arm}");
+      assert!(arm.contains(":: moonlit_pdk :: __dispatch"), "got: {arm}");
+    }
+  }
+
+  #[test]
+  fn state_and_config_types_reach_the_generated_code() {
+    let ty = syn::parse_quote!(Mine);
+    let (state, attach_state) = state_tokens(Some(&ty));
+    let (config, init, attach_config) = config_tokens(Some(&ty));
+    assert!(state.to_string().contains("OnceLock < Mine >"), "got: {state}");
+    assert!(attach_state.to_string().contains("with_state"), "got: {attach_state}");
+    assert!(config.to_string().contains("OnceLock < Mine >"), "got: {config}");
+    assert!(init.to_string().contains("let parsed : Mine"), "got: {init}");
+    assert!(
+      attach_config.to_string().contains("with_plugin_config"),
+      "got: {attach_config}"
+    );
+  }
+
+  #[test]
   fn expand_exports_the_component_with_its_permissions() {
     let decl =
       syn::parse2::<PluginDeclInput>(quote! { name: "p", middlewares: [A], permissions: [exec(["git"]) => "runs git"] })
