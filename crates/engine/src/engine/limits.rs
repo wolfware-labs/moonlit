@@ -91,6 +91,13 @@ mod tests {
     Ok(polls + 1)
   }
 
+  fn mark_started(started: &Cell<bool>) -> impl Future<Output = wasmtime::Result<()>> {
+    poll_fn(move |_| {
+      started.set(true);
+      Poll::Ready(Ok(()))
+    })
+  }
+
   #[tokio::test]
   async fn the_cpu_time_of_every_poll_adds_up_to_the_limit() {
     let cpu_clock = clock([Some(0), Some(4), Some(4), Some(8), Some(8), Some(10)]);
@@ -107,13 +114,12 @@ mod tests {
   #[tokio::test]
   async fn a_call_does_not_start_when_the_cpu_clock_fails() {
     let started = Cell::new(false);
-    let call = async {
-      started.set(true);
-      Ok(())
-    };
-    let error = TEN_MILLIS.run_on(clock([None]), call).await.unwrap_err();
+    let error = TEN_MILLIS.run_on(clock([None]), mark_started(&started)).await.unwrap_err();
     assert_eq!(error.to_string(), "cannot read the CPU time it used: unsupported");
     assert!(!started.get());
+
+    TEN_MILLIS.run_on(clock([Some(0)]), mark_started(&started)).await.unwrap();
+    assert!(started.get());
   }
 
   #[tokio::test]
