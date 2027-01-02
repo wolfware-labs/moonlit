@@ -29,7 +29,7 @@ async fn fetch_manifest(
   reference: &Reference,
   auth: &RegistryAuth,
 ) -> Result<(OciClient, OciImageManifest, String), ResolveError> {
-  let client = connect(reference.registry())?;
+  let mut client = connect(reference.registry())?;
   let (manifest, digest) = client.pull_image_manifest(reference, auth).await?;
   Ok((client, manifest, digest))
 }
@@ -163,7 +163,7 @@ pub(crate) mod tests {
   use std::sync::atomic::{AtomicU64, Ordering};
   use std::time::Duration;
   use wiremock::matchers::{any, header, method, path};
-  use wiremock::{Mock, MockServer, ResponseTemplate};
+  use wiremock::{Mock, MockBuilder, MockServer, ResponseTemplate};
 
   const WASM: &[u8] = b"\0asm-oci-plugin";
   const MANIFEST_MEDIA_TYPE: &str = "application/vnd.oci.image.manifest.v1+json";
@@ -386,6 +386,170 @@ pub(crate) mod tests {
       .await;
     let err = pull_from(&server, home.path()).await.unwrap_err();
     assert!(matches!(err, ResolveError::Auth(_)), "{err:?}");
+  }
+
+  const ANONYMOUS: (&str, &str) = ("Authorization", "Bearer anonymous-jwt");
+
+  fn anonymous_token_request() -> MockBuilder {
+    Mock::given(method("GET"))
+      .and(path("/v2/token"))
+      .and(|req: &wiremock::Request| !req.headers.contains_key("Authorization"))
+  }
+
+  /// A token service that gives a token to a request without a login. Mount it before the answer to a login.
+  fn anonymous_token() -> Mock {
+    anonymous_token_request()
+      .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({ "token": "anonymous-jwt" })))
+  }
+
+  #[tokio::test]
+  async fn a_public_plugin_is_pulled_without_the_login_that_the_token_service_refused() {
+    for status in [400, 401, 403, 404] {
+      let server = MockServer::start().await;
+      let home = tempfile::tempdir().unwrap();
+      store_token(&server, home.path());
+      anonymous_token().expect(1).mount(&server).await;
+      token_refusal(status).expect(1).mount(&server).await;
+      assert_signed_in_pull(&server, home.path(), ANONYMOUS, challenge(&server)).await;
+    }
+  }
+
+  #[tokio::test]
+  async fn a_failed_pull_without_the_login_says_that_the_login_was_refused() {
+    for (status, expected, logins) in [
+      (401, ErrorClass::Auth, 2),
+      (403, ErrorClass::Auth, 1),
+      (404, ErrorClass::NotFound, 1),
+      (503, ErrorClass::Registry, 1),
+    ] {
+      let server = MockServer::start().await;
+      let home = tempfile::tempdir().unwrap();
+      store_token(&server, home.path());
+      anonymous_token().expect(1).mount(&server).await;
+      token_refusal(401).expect(logins).mount(&server).await;
+      Mock::given(path("/v2/"))
+        .respond_with(challenge(&server))
+        .mount(&server)
+        .await;
+      let refusal = if status == 401 {
+        challenge(&server)
+      } else {
+        ResponseTemplate::new(status)
+      };
+      Mock::given(any()).respond_with(refusal).mount(&server).await;
+
+      let err = pull_from(&server, home.path()).await.unwrap_err();
+      assert_refusal(&err, expected, status, "without the login");
+      let refused = format!(
+        "{} refused the stored login (HTTP 401), and the pull without it failed: ",
+        server.address()
+      );
+      assert!(err.to_string().contains(&refused), "{err:?}");
+    }
+  }
+
+  #[tokio::test]
+  async fn a_token_service_that_fails_is_not_asked_for_an_anonymous_token() {
+    for (status, expected) in [
+      (307, ErrorClass::Auth),
+      (429, ErrorClass::Registry),
+      (503, ErrorClass::Registry),
+    ] {
+      let server = MockServer::start().await;
+      let home = tempfile::tempdir().unwrap();
+      store_token(&server, home.path());
+      anonymous_token().expect(0).mount(&server).await;
+      token_refusal(status).expect(2).mount(&server).await;
+      Mock::given(any()).respond_with(challenge(&server)).mount(&server).await;
+
+      let err = pull_from(&server, home.path()).await.unwrap_err();
+      assert_refusal(&err, expected, status, "token");
+      assert!(!err.to_string().contains("stored login"), "{err:?}");
+    }
+  }
+
+  #[tokio::test]
+  async fn a_pull_without_a_stored_login_does_not_report_one() {
+    let server = MockServer::start().await;
+    let home = tempfile::tempdir().unwrap();
+    token_refusal(401).expect(2).mount(&server).await;
+    Mock::given(any()).respond_with(challenge(&server)).mount(&server).await;
+
+    let err = pull_from(&server, home.path()).await.unwrap_err();
+    assert!(
+      matches!(&err, ResolveError::Auth(message) if !message.contains("stored login")),
+      "{err:?}"
+    );
+  }
+
+  #[tokio::test]
+  async fn a_failed_anonymous_sign_in_explains_the_refused_pull() {
+    for status in [429, 503] {
+      let server = MockServer::start().await;
+      let home = tempfile::tempdir().unwrap();
+      anonymous_token_request()
+        .respond_with(ResponseTemplate::new(status))
+        .expect(1)
+        .mount(&server)
+        .await;
+      refuse_login(&server, home.path(), 401).await;
+      Mock::given(any())
+        .respond_with(ResponseTemplate::new(403))
+        .mount(&server)
+        .await;
+
+      let err = pull_from(&server, home.path()).await.unwrap_err();
+      assert_refusal(&err, ErrorClass::Registry, 403, "after anonymous sign-in");
+      let message = err.to_string();
+      assert!(message.contains("refused the stored login (HTTP 401)"), "{err:?}");
+      let cause = format!("the registry's sign-in service answered with HTTP {status}: ");
+      assert!(message.contains(&cause), "{err:?}");
+    }
+  }
+
+  #[tokio::test]
+  async fn a_connection_dropped_during_the_anonymous_sign_in_is_a_network_error() {
+    for status in [401, 403] {
+      let server = MockServer::start().await;
+      let home = tempfile::tempdir().unwrap();
+      anonymous_token_request()
+        .respond_with_err(|_: &wiremock::Request| std::io::Error::from(std::io::ErrorKind::ConnectionReset))
+        .expect(1..)
+        .mount(&server)
+        .await;
+      refuse_login(&server, home.path(), 401).await;
+      Mock::given(any())
+        .respond_with(ResponseTemplate::new(status))
+        .mount(&server)
+        .await;
+
+      let err = pull_from(&server, home.path()).await.unwrap_err();
+      assert_refusal(&err, ErrorClass::Network, status, "after anonymous sign-in");
+      assert!(err.to_string().contains("refused the stored login (HTTP 401)"), "{err:?}");
+    }
+  }
+
+  #[tokio::test]
+  async fn a_failed_layer_download_after_anonymous_sign_in_names_the_refused_login() {
+    let server = MockServer::start().await;
+    let home = tempfile::tempdir().unwrap();
+    anonymous_token().expect(1).mount(&server).await;
+    refuse_login(&server, home.path(), 401).await;
+    let artifact = Artifact {
+      layer_status: 403,
+      ..Artifact::default()
+    };
+    mount_artifact(&server, artifact, Some(ANONYMOUS)).await;
+    Mock::given(method("GET"))
+      .respond_with(challenge(&server))
+      .mount(&server)
+      .await;
+
+    let err = pull_from(&server, home.path()).await.unwrap_err();
+    assert_refusal(&err, ErrorClass::Auth, 403, "layer");
+    let message = err.to_string();
+    assert!(message.contains("refused the stored login (HTTP 401)"), "{err:?}");
+    assert!(message.contains(&format!("/blobs/{}", digest(WASM))), "{err:?}");
   }
 
   #[tokio::test]
@@ -783,6 +947,7 @@ pub(crate) mod tests {
       matches!(
         (expected, err),
         (ErrorClass::Auth, ResolveError::Auth(_))
+          | (ErrorClass::Network, ResolveError::Network(_))
           | (ErrorClass::NotFound, ResolveError::NotFound(_))
           | (ErrorClass::Registry, ResolveError::Registry(_))
       ),

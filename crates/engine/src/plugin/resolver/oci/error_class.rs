@@ -69,6 +69,19 @@ pub(crate) fn failure_cause<'a>(
   }
 }
 
+/// The HTTP status with which a token service refused the login it was sent. Only these statuses judge the login. Any other
+/// answer, such as a redirect, a timeout or a rate limit, gives `None`.
+#[must_use]
+pub(crate) fn refused_login_status(sign_in: &OciDistributionError) -> Option<u16> {
+  match sign_in {
+    OciDistributionError::AuthenticationFailure {
+      status: status @ (400 | 401 | 403 | 404),
+      ..
+    } => Some(*status),
+    _ => None,
+  }
+}
+
 /// The status decides. The codes only add a sign-in problem to a 404, and decide for the statuses that say nothing.
 #[must_use]
 fn refusal_class(status: u16, errors: &[OciError]) -> ErrorClass {
@@ -120,7 +133,7 @@ pub(crate) fn registry_error_message(err: &OciDistributionError) -> String {
 #[cfg(test)]
 mod tests {
   use super::ErrorClass::{Auth, DigestMismatch, Network, NotFound, Registry};
-  use super::{error_class, registry_error_message};
+  use super::{error_class, refused_login_status, registry_error_message};
   use crate::plugin::resolver::tests::stalling_server;
   use oci_client::errors::{DigestError, OciDistributionError as Error, OciEnvelope, OciError, OciErrorCode as Code};
   use reqwest::header::HeaderValue;
@@ -208,6 +221,26 @@ mod tests {
         };
         assert_eq!(error_class(&err), expected, "{err:?}");
       }
+    }
+  }
+
+  #[test]
+  fn only_a_token_service_that_turns_the_login_down_refuses_it() {
+    for status in 100..=599 {
+      let expected = [400, 401, 403, 404].contains(&status).then_some(status);
+      let err = Error::AuthenticationFailure {
+        status,
+        reason: String::new(),
+      };
+      assert_eq!(refused_login_status(&err), expected, "{err:?}");
+    }
+    for err in [
+      Error::UntrustedTokenRealm {
+        registry: "registry.example".into(),
+      },
+      Error::UnauthorizedError { url: String::new() },
+    ] {
+      assert_eq!(refused_login_status(&err), None, "{err:?}");
     }
   }
 

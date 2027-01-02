@@ -1,5 +1,7 @@
 use crate::https;
-use crate::plugin::resolver::oci::error_class::{ErrorClass, error_class, failure_cause, registry_error_message};
+use crate::plugin::resolver::oci::error_class::{
+  ErrorClass, error_class, failure_cause, refused_login_status, registry_error_message,
+};
 use crate::plugin::resolver::{CONNECT_TIMEOUT, READ_TIMEOUT, ResolveError};
 use oci_client::client::{ClientConfig, ClientProtocol};
 use oci_client::errors::OciDistributionError;
@@ -9,7 +11,10 @@ use oci_client::{Client, Reference, RegistryOperation};
 use std::collections::HashMap;
 use std::time::Duration;
 
-pub struct OciClient(Client);
+pub struct OciClient {
+  client: Client,
+  refused_login: Option<u16>,
+}
 
 impl OciClient {
   pub fn for_registry(registry: &str) -> Result<Self, ResolveError> {
@@ -35,7 +40,10 @@ impl OciClient {
 
   fn with_config(protocol: ClientProtocol, connect: Duration, read: Duration) -> Result<Self, ResolveError> {
     Client::try_from(client_config(protocol, connect, read))
-      .map(Self)
+      .map(|client| Self {
+        client,
+        refused_login: None,
+      })
       .map_err(|e| ResolveError::Network(https::unavailable(&e)))
   }
 }
@@ -69,32 +77,47 @@ pub(crate) fn client_config(protocol: ClientProtocol, connect: Duration, read: D
 
 impl OciClient {
   pub async fn pull_image_manifest(
-    &self,
+    &mut self,
     reference: &Reference,
     auth: &RegistryAuth,
   ) -> Result<(OciImageManifest, String), ResolveError> {
     // A failed sign-in is not final. Report it only if the registry then refuses the request.
-    let sign_in = self.0.auth(reference, auth, RegistryOperation::Pull).await.err();
+    let mut sign_in = self.sign_in(reference, auth).await.err();
+    self.refused_login = match auth {
+      RegistryAuth::Anonymous => None,
+      RegistryAuth::Basic(..) | RegistryAuth::Bearer(_) => sign_in.as_ref().and_then(refused_login_status),
+    };
+    if self.refused_login.is_some() {
+      sign_in = self.sign_in(reference, &RegistryAuth::Anonymous).await.err();
+    }
     self
-      .0
+      .client
       .pull_image_manifest(reference, auth)
       .await
-      .map_err(|e| OciClient::map_oci_error(failure_cause(sign_in.as_ref(), &e)))
+      .map_err(|e| self.map_oci_error(reference, failure_cause(sign_in.as_ref(), &e)))
+  }
+
+  async fn sign_in(&self, reference: &Reference, auth: &RegistryAuth) -> Result<(), OciDistributionError> {
+    self.client.auth(reference, auth, RegistryOperation::Pull).await.map(drop)
   }
 
   pub async fn pull_blob(&self, reference: &Reference, descriptor: &OciDescriptor) -> Result<Vec<u8>, ResolveError> {
     let mut buf: Vec<u8> = Vec::with_capacity(usize::try_from(descriptor.size).unwrap_or(0));
     self
-      .0
+      .client
       .pull_blob(reference, descriptor, &mut buf)
       .await
-      .map_err(|e| OciClient::map_oci_error(&e))?;
+      .map_err(|e| self.map_oci_error(reference, &e))?;
     Ok(buf)
   }
 
   #[must_use]
-  fn map_oci_error(err: &OciDistributionError) -> ResolveError {
-    let msg = registry_error_message(err);
+  fn map_oci_error(&self, reference: &Reference, err: &OciDistributionError) -> ResolveError {
+    let mut msg = registry_error_message(err);
+    if let Some(status) = self.refused_login {
+      let registry = reference.registry();
+      msg = format!("{registry} refused the stored login (HTTP {status}), and the pull without it failed: {msg}");
+    }
     match error_class(err) {
       ErrorClass::Auth => ResolveError::Auth(msg),
       ErrorClass::NotFound => ResolveError::NotFound(msg),
@@ -119,7 +142,7 @@ mod tests {
     };
     for reply in [b"".as_slice(), CUT_REPLY] {
       let host = closing_server(reply).await.to_string();
-      let client = OciClient::with_plain_http_for(&host).unwrap();
+      let mut client = OciClient::with_plain_http_for(&host).unwrap();
       let reference = format!("{host}/w/plugin:1.0.0").parse().unwrap();
       let manifest = client
         .pull_image_manifest(&reference, &RegistryAuth::Anonymous)

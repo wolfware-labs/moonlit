@@ -1,8 +1,10 @@
 use std::hint::black_box;
 use std::net::SocketAddr;
+use std::path::Path;
 
-use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
+use criterion::{BatchSize, Criterion, criterion_group};
 use moonlit_engine::cache::{Cache, PluginMeta, SystemClock};
+use moonlit_engine::paths::{HOME_OVERRIDE, home_dir};
 use moonlit_engine::plugin::permissions::{DeclaredPermission, PermissionKind};
 use moonlit_engine::plugin::publish::{OciPushClient, PluginArtifactMetadata, PublishError, publish_plugin};
 use moonlit_engine::plugin::resolver::{PluginSource, ResolveError, ResolveOptions, resolve};
@@ -26,6 +28,17 @@ fn empty_cache() -> (tempfile::TempDir, Cache) {
 
 /// A registry that serves the fixture as `w/plugin:1.0.0`.
 async fn registry() -> MockServer {
+  let server = MockServer::builder().disable_request_recording().start().await;
+  Mock::given(method("GET"))
+    .and(path("/v2/"))
+    .respond_with(ResponseTemplate::new(200))
+    .mount(&server)
+    .await;
+  serve_plugin(&server, ResponseTemplate::new(200).set_body_bytes(FIXTURE)).await;
+  server
+}
+
+async fn serve_plugin(server: &MockServer, layer: ResponseTemplate) {
   let config = br#"{"moonlit":{"middlewares":["echo"]}}"#;
   let (config_digest, layer_digest) = (digest(config), digest(FIXTURE));
   let manifest = serde_json::to_vec(&serde_json::json!({
@@ -40,26 +53,20 @@ async fn registry() -> MockServer {
     .insert_header("Docker-Content-Digest", digest(&manifest).as_str())
     .set_body_bytes(manifest);
 
-  let server = MockServer::builder().disable_request_recording().start().await;
   for (route, response) in [
-    ("/v2/".to_string(), ResponseTemplate::new(200)),
     ("/v2/w/plugin/manifests/1.0.0".to_string(), manifest_response),
     (
       format!("/v2/w/plugin/blobs/{config_digest}"),
       ResponseTemplate::new(200).set_body_bytes(config),
     ),
-    (
-      format!("/v2/w/plugin/blobs/{layer_digest}"),
-      ResponseTemplate::new(200).set_body_bytes(FIXTURE),
-    ),
+    (format!("/v2/w/plugin/blobs/{layer_digest}"), layer),
   ] {
     Mock::given(method("GET"))
       .and(path(route))
       .respond_with(response)
-      .mount(&server)
+      .mount(server)
       .await;
   }
-  server
 }
 
 fn pull_oci_plugin(c: &mut Criterion) {
@@ -196,19 +203,23 @@ fn publish_metadata() -> PluginArtifactMetadata {
   }
 }
 
-fn publish_oci_plugin(c: &mut Criterion) {
-  let rt = Runtime::new().expect("tokio runtime");
-  let server = rt.block_on(publishing_registry());
-  let host = server.address().to_string();
-  let reference = format!("{host}/w/plugin:0.1.0");
-  let home = tempfile::tempdir().expect("registry home");
-  let config = home.path().join(".config/moonlit");
+fn store_login(home: &Path, host: &str) {
+  let config = home.join(".config/moonlit");
   std::fs::create_dir_all(&config).expect("config dir");
   std::fs::write(
     config.join("credentials.toml"),
     format!("[registries.\"{host}\"]\ntoken = \"mlp_secret\"\n"),
   )
   .expect("store token");
+}
+
+fn publish_oci_plugin(c: &mut Criterion) {
+  let rt = Runtime::new().expect("tokio runtime");
+  let server = rt.block_on(publishing_registry());
+  let host = server.address().to_string();
+  let reference = format!("{host}/w/plugin:0.1.0");
+  let home = tempfile::tempdir().expect("registry home");
+  store_login(home.path(), &host);
   let meta = publish_metadata();
   let setup = || {
     (
@@ -279,6 +290,8 @@ fn refuse_oci_publish(c: &mut Criterion) {
 enum Refusal {
   Manifest(u16),
   Token(u16),
+  LoginLayer,
+  Login,
   ForbiddenWithoutTokenService,
   ForeignSignIn,
   RedirectLoop,
@@ -303,6 +316,21 @@ async fn refusing_registry(refusal: Refusal) -> MockServer {
     }
     Refusal::Token(status) => {
       refuse_token(&server, status).await;
+      token_challenge(&server)
+    }
+    Refusal::LoginLayer | Refusal::Login => {
+      store_login(&home_dir().expect("benchmark home"), &server.address().to_string());
+      Mock::given(method("GET"))
+        .and(path("/v2/token"))
+        .and(|req: &wiremock::Request| !req.headers.contains_key("Authorization"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({ "token": "anonymous-jwt" })))
+        .expect(1..)
+        .mount(&server)
+        .await;
+      refuse_token(&server, 401).await;
+      if matches!(refusal, Refusal::LoginLayer) {
+        serve_plugin(&server, ResponseTemplate::new(403)).await;
+      }
       token_challenge(&server)
     }
     Refusal::ForbiddenWithoutTokenService => {
@@ -366,6 +394,8 @@ fn refuse_oci_plugin(c: &mut Criterion) {
     ("token_unavailable", Refusal::Token(503)),
     ("forbidden_without_token_service", Refusal::ForbiddenWithoutTokenService),
     ("redirect_loop", Refusal::RedirectLoop),
+    ("login_layer_refused", Refusal::LoginLayer),
+    ("login_refused", Refusal::Login),
   ] {
     let server = rt.block_on(refusing_registry(refusal));
     let pull = failed_pull(&rt, *server.address());
@@ -374,7 +404,10 @@ fn refuse_oci_plugin(c: &mut Criterion) {
       matches!(
         (name, &err),
         ("missing", ResolveError::NotFound(_))
-          | ("forbidden" | "foreign_sign_in" | "token_unauthorized", ResolveError::Auth(_))
+          | (
+            "forbidden" | "foreign_sign_in" | "token_unauthorized" | "login_layer_refused" | "login_refused",
+            ResolveError::Auth(_)
+          )
           | (
             "token_rate_limited" | "token_unavailable" | "forbidden_without_token_service" | "redirect_loop",
             ResolveError::Registry(_)
@@ -382,6 +415,13 @@ fn refuse_oci_plugin(c: &mut Criterion) {
       ),
       "{name}: {err:?}"
     );
+    if matches!(refusal, Refusal::LoginLayer | Refusal::Login) {
+      let message = err.to_string();
+      assert!(message.contains("refused the stored login (HTTP 401)"), "{name}: {err:?}");
+      if matches!(refusal, Refusal::LoginLayer) {
+        assert!(message.contains(&format!("/blobs/{}", digest(FIXTURE))), "{name}: {err:?}");
+      }
+    }
     group.bench_function(name, |b| {
       b.iter_batched(empty_cache, &pull, BatchSize::PerIteration);
     });
@@ -434,4 +474,11 @@ criterion_group!(
   refuse_oci_plugin,
   refuse_oci_publish
 );
-criterion_main!(benches);
+
+fn main() {
+  let home = tempfile::tempdir().expect("benchmark home");
+  // SAFETY: no other thread runs yet.
+  unsafe { std::env::set_var(HOME_OVERRIDE, home.path()) };
+  benches();
+  Criterion::default().configure_from_args().final_summary();
+}
