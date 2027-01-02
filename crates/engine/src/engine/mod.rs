@@ -1,6 +1,7 @@
 #![allow(clippy::result_large_err)]
 
 pub mod config;
+mod cpu_clock;
 pub mod error;
 mod limits;
 mod ticker;

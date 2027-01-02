@@ -20,14 +20,13 @@ const FIXTURE: &[u8] = include_bytes!("fixtures/test_plugin.wasm");
 const SPIN: &[u8] = include_bytes!("fixtures/test_plugin_spin.wasm");
 const SPINS_EVERYWHERE: &str = include_str!("fixtures/spins_everywhere.wat");
 
-/// Time in which other processes run counts too, so a good call needs room under it on a busy machine.
 const SHORT_CPU: CallLimits = CallLimits {
-  cpu: Duration::from_millis(500),
+  cpu: Duration::from_millis(100),
   elapsed: None,
 };
 
 /// Work that takes every machine longer than [`SHORT_CPU`]: each round needs the result of the one before it.
-const LONG_WORK: &str = "{rounds: '1500000000'}";
+const LONG_WORK: &str = "{rounds: '300000000'}";
 const LITTLE_WORK: &str = "{rounds: '1'}";
 const ENDLESS_WORK: &str = "{}";
 
@@ -81,7 +80,7 @@ async fn every_call_that_computes_forever_ends_at_the_cpu_time_limit() {
     .to_string();
 
   for error in [described, initialized, listed, executed] {
-    assert!(error.contains("it reached its CPU time limit of 500ms"), "{error}");
+    assert!(error.contains("it reached its CPU time limit of 100ms"), "{error}");
   }
 }
 
@@ -97,7 +96,7 @@ async fn a_component_that_computes_forever_as_it_starts_does_not_load() {
   let Err(PluginError::Instantiate(message)) = within_limit(load).await else {
     panic!("the start function never returns");
   };
-  assert_eq!(message, "it reached its CPU time limit of 500ms");
+  assert_eq!(message, "it reached its CPU time limit of 100ms");
 }
 
 #[tokio::test]
@@ -157,9 +156,7 @@ async fn run_steps(cpu: Duration, steps: [(&str, &str); 2]) -> Result<PipelineSu
   let engine = engine(CallLimits { cpu, elapsed: None });
   let (events, _unread) = event_channel();
   let cancel = CancellationToken::new();
-  let pipeline = Pipeline::load(&engine, &manifest, options, &events, &cancel)
-    .await
-    .map_err(|e| e.to_string())?;
+  let pipeline = Pipeline::load(&engine, &manifest, options, &events, &cancel).await.unwrap();
   within_limit(pipeline.run(events, cancel)).await.map_err(|e| e.to_string())
 }
 
@@ -169,7 +166,7 @@ const RAISED: &str = "      cpuTimeLimit: 10m\n";
 async fn a_step_raises_the_cpu_time_limit_for_itself_alone() {
   let steps = [(RAISED, LONG_WORK), ("", LONG_WORK)];
   let error = run_steps(SHORT_CPU.cpu, steps).await.unwrap_err();
-  assert!(error.contains("it reached its CPU time limit of 500ms"), "{error}");
+  assert!(error.contains("it reached its CPU time limit of 100ms"), "{error}");
 
   let steps = [(RAISED, LONG_WORK), ("", LITTLE_WORK)];
   assert!(run_steps(SHORT_CPU.cpu, steps).await.unwrap().successful);

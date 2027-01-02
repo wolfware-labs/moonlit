@@ -44,6 +44,8 @@ runtime = [
   "dep:dunce",
   "dep:semver",
   "dep:tempfile",
+  "dep:rustix",
+  "dep:windows-sys",
 ]
 
 [dependencies]
@@ -81,6 +83,12 @@ globset = { workspace = true, optional = true }
 dunce = { workspace = true, optional = true }
 semver = { workspace = true, optional = true }
 tempfile = { workspace = true, optional = true }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { workspace = true, optional = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, optional = true }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }

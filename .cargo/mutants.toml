@@ -6,4 +6,6 @@ exclude_globs = [
   # Compiled only for wasm32, so no native test build sees a mutant here. crates/engine/tests/pdk_utils.rs and
   # pdk_sample.rs cover it, on a fixture that CI's "plugin kit on wasm" step builds from source.
   "crates/pdk/src/real_host.rs",
+  # Compiled only on Windows, so no mutation run on Linux sees a mutant here. Its tests run in CI's Windows job.
+  "crates/engine/src/engine/cpu_clock/windows.rs",
 ]

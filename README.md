@@ -99,9 +99,10 @@ moonlit validate         # resolve plugins and check middleware refs, without ex
 A step may also carry `condition:` and `haltIf:` expressions and `continueOnError:`, and
 each step's output is published under its name for later steps to read.
 
-A plugin may compute for 15 minutes in one step. A step that needs longer sets its own limit,
-such as `cpuTimeLimit: 20m`. Waiting for a program or the network does not count, so use
-`moonlit run --step-timeout 20m` to limit how long each step takes in all.
+A plugin may use 15 minutes of CPU time in one step. A step that needs more sets its own limit,
+such as `cpuTimeLimit: 20m`. The limit counts work on the thread that runs the plugin: its own
+code and what Moonlit does for it there. Waiting, work on other threads and the programs a plugin
+starts do not count. Use `moonlit run --step-timeout 20m` to limit how long each step takes in all.
 
 ## Plugin permissions
 

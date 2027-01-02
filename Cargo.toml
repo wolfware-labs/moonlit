@@ -56,6 +56,8 @@ hyper = "1"
 http-body-util = "0.1"
 globset = "0.4"
 dunce = "1.0.5"
+rustix = { version = "1.1.7", default-features = false, features = ["std", "time"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading"] }
 clap = { version = "4", features = ["derive"] }
 indicatif = "0.18"
 comfy-table = "8"
