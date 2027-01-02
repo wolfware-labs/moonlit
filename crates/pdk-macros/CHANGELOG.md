@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0](https://github.com/wolfware-labs/moonlit/compare/moonlit-pdk-macros-v0.2.0...moonlit-pdk-macros-v0.3.0) - 2027-01-02
+
+### Added
+
+- *(pdk)* [**breaking**] return a Result from middleware execution ([#138](https://github.com/wolfware-labs/moonlit/pull/138))
+- [**breaking**] let plugins declare permissions and add search/add/update/doctor ([#52](https://github.com/wolfware-labs/moonlit/pull/52))
+
+### Fixed
+
+- *(deps)* bump wasmtime to 52.0.1 and repair plugin HTTPS requests ([#74](https://github.com/wolfware-labs/moonlit/pull/74))
+
+### Other
+
+- *(pdk)* move pre-rename release notes out of the changelogs ([#30](https://github.com/wolfware-labs/moonlit/pull/30))
+
 ## [0.2.0](https://github.com/wolfware-labs/moonlit/compare/moonlit-pdk-macros-v0.1.0...moonlit-pdk-macros-v0.2.0) - 2026-09-28
 
 ### Other
