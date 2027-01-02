@@ -2,6 +2,12 @@
 
 All notable changes to the Moonlit CLI are documented here.
 
+## [6.2.2](https://github.com/wolfware-labs/moonlit/compare/moonlit-v6.2.1...moonlit-v6.2.2) (2027-01-02)
+
+### Bug Fixes
+
+* **engine:** count only the CPU time a plugin uses ([#152](https://github.com/wolfware-labs/moonlit/issues/152)) ([b5976b7](https://github.com/wolfware-labs/moonlit/commit/b5976b755360abf0f0b5a577a03c2525afeefe80)), closes [#141](https://github.com/wolfware-labs/moonlit/issues/141)
+
 ## [6.2.1](https://github.com/wolfware-labs/moonlit/compare/moonlit-v6.2.0...moonlit-v6.2.1) (2027-01-01)
 
 ### ⚠ BREAKING CHANGES
