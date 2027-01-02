@@ -23,7 +23,7 @@ unused_async_trait_impl = "allow"
 wit-parser = "0.264.0"
 wit-component = { version = "0.264.0", default-features = false, features = ["semver-check"] }
 wit-bindgen = "0.64.1"
-saphyr-parser = "=0.0.12"
+saphyr-parser = "=0.4.1"
 miette = "7.6"
 thiserror = "2.0"
 indexmap = "2.14"
