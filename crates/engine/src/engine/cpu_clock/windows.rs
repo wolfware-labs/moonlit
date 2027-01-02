@@ -18,7 +18,11 @@ pub(crate) fn thread_cpu_time() -> io::Result<Duration> {
   if read == 0 {
     return Err(io::Error::last_os_error());
   }
-  Ok(duration(kernel) + duration(user))
+  Ok(used(kernel, user))
+}
+
+fn used(kernel: FILETIME, user: FILETIME) -> Duration {
+  duration(kernel) + duration(user)
 }
 
 /// A `FILETIME` that holds an amount of time counts units of 100 nanoseconds.
@@ -38,5 +42,18 @@ mod tests {
       dwHighDateTime: 1,
     };
     assert_eq!(duration(time), Duration::from_nanos(429_496_729_900));
+  }
+
+  #[test]
+  fn kernel_and_user_time_both_count() {
+    let kernel = FILETIME {
+      dwLowDateTime: 3,
+      dwHighDateTime: 1,
+    };
+    let user = FILETIME {
+      dwLowDateTime: 5,
+      dwHighDateTime: 2,
+    };
+    assert_eq!(used(kernel, user), Duration::from_nanos(1_288_490_189_600));
   }
 }
