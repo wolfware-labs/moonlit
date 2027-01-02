@@ -69,12 +69,15 @@ pub(crate) fn failure_cause<'a>(
   }
 }
 
-/// The HTTP status with which a token service refused the login it was sent. A rate limit, a failed service and a sign-in
-/// address that Moonlit does not trust say nothing about the login, so they give `None`.
+/// The HTTP status with which a token service refused the login it was sent. Only these statuses judge the login. Any other
+/// answer, such as a redirect, a timeout or a rate limit, gives `None`.
 #[must_use]
 pub(crate) fn refused_login_status(sign_in: &OciDistributionError) -> Option<u16> {
   match sign_in {
-    OciDistributionError::AuthenticationFailure { status, .. } if error_class(sign_in) == ErrorClass::Auth => Some(*status),
+    OciDistributionError::AuthenticationFailure {
+      status: status @ (400 | 401 | 403 | 404),
+      ..
+    } => Some(*status),
     _ => None,
   }
 }
@@ -223,7 +226,8 @@ mod tests {
 
   #[test]
   fn only_a_token_service_that_turns_the_login_down_refuses_it() {
-    for (status, expected) in [(400, Some(400)), (401, Some(401)), (403, Some(403)), (429, None), (503, None)] {
+    for status in 100..=599 {
+      let expected = [400, 401, 403, 404].contains(&status).then_some(status);
       let err = Error::AuthenticationFailure {
         status,
         reason: String::new(),

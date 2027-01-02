@@ -450,7 +450,11 @@ pub(crate) mod tests {
 
   #[tokio::test]
   async fn a_token_service_that_fails_is_not_asked_for_an_anonymous_token() {
-    for status in [429, 503] {
+    for (status, expected) in [
+      (307, ErrorClass::Auth),
+      (429, ErrorClass::Registry),
+      (503, ErrorClass::Registry),
+    ] {
       let server = MockServer::start().await;
       let home = tempfile::tempdir().unwrap();
       store_token(&server, home.path());
@@ -459,7 +463,8 @@ pub(crate) mod tests {
       Mock::given(any()).respond_with(challenge(&server)).mount(&server).await;
 
       let err = pull_from(&server, home.path()).await.unwrap_err();
-      assert_refusal(&err, ErrorClass::Registry, status, "token");
+      assert_refusal(&err, expected, status, "token");
+      assert!(!err.to_string().contains("stored login"), "{err:?}");
     }
   }
 
@@ -499,6 +504,28 @@ pub(crate) mod tests {
       assert!(message.contains("refused the stored login (HTTP 401)"), "{err:?}");
       let cause = format!("the registry's sign-in service answered with HTTP {status}: ");
       assert!(message.contains(&cause), "{err:?}");
+    }
+  }
+
+  #[tokio::test]
+  async fn a_connection_dropped_during_the_anonymous_sign_in_is_a_network_error() {
+    for status in [401, 403] {
+      let server = MockServer::start().await;
+      let home = tempfile::tempdir().unwrap();
+      anonymous_token_request()
+        .respond_with_err(|_: &wiremock::Request| std::io::Error::from(std::io::ErrorKind::ConnectionReset))
+        .expect(1..)
+        .mount(&server)
+        .await;
+      refuse_login(&server, home.path(), 401).await;
+      Mock::given(any())
+        .respond_with(ResponseTemplate::new(status))
+        .mount(&server)
+        .await;
+
+      let err = pull_from(&server, home.path()).await.unwrap_err();
+      assert_refusal(&err, ErrorClass::Network, status, "after anonymous sign-in");
+      assert!(err.to_string().contains("refused the stored login (HTTP 401)"), "{err:?}");
     }
   }
 
@@ -920,6 +947,7 @@ pub(crate) mod tests {
       matches!(
         (expected, err),
         (ErrorClass::Auth, ResolveError::Auth(_))
+          | (ErrorClass::Network, ResolveError::Network(_))
           | (ErrorClass::NotFound, ResolveError::NotFound(_))
           | (ErrorClass::Registry, ResolveError::Registry(_))
       ),
